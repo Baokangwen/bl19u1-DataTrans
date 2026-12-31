@@ -428,5 +428,30 @@ def test_copy_error_reports_exact_folder_and_file(client: TestClient, monkeypatc
     assert final["error_items"][0]["fatal"] is True
 
 
+def test_windows_production_path_mapping_and_usb_parser(tmp_path: Path):
+    from backend.adapters.ispyb_client import ISPyBAdapter
+    from backend.adapters.usb_manager import UsbDiskManager
+
+    # 1. 验证 Windows 生产模式下 /ramdisk/<opid> 自动映射到 Z:\<opid> 与 UNC 路径
+    cfg_z = Settings(app_mode="production", ispyb_mode="mock", data_root="Z:\\")
+    adapter_z = ISPyBAdapter(cfg_z)
+    mapped_z = adapter_z.map_storage_path("/ramdisk/opid501620")
+    assert mapped_z.replace("/", "\\") == "Z:\\opid501620"
+
+    cfg_unc = Settings(app_mode="production", ispyb_mode="mock", data_root=r"\\10.30.61.93\ramdisk")
+    adapter_unc = ISPyBAdapter(cfg_unc)
+    mapped_unc = adapter_unc.map_storage_path("/ramdisk/opid1/20261231")
+    assert mapped_unc.replace("/", "\\") == r"\\10.30.61.93\ramdisk\opid1\20261231"
+
+    # 2. 验证 Windows USB JSON 解析自动排除 C: 与源数据盘 Z:
+    mgr = UsbDiskManager(cfg_z)
+    sample_json = (
+        '[{"DriveLetter":"C","Label":"System","FileSystem":"NTFS","Size":500,"Free":100,"FriendlyName":"SSD","DiskNumber":0,"IsReadOnly":false},'
+        '{"DriveLetter":"Z","Label":"ramdisk","FileSystem":"NTFS","Size":500,"Free":100,"FriendlyName":"Net","DiskNumber":9,"IsReadOnly":true}]'
+    )
+    assert mgr._parse_windows_usb_json(sample_json) == []
+
+
+
 
 

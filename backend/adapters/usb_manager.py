@@ -47,8 +47,11 @@ class UsbDiskManager:
     def list_disks(self) -> List[UsbDiskInfo]:
         if self.settings.is_mock:
             return self._list_mock_disks()
-        if platform.system().lower() == "linux":
+        sys_name = platform.system().lower()
+        if sys_name == "linux":
             return self._list_linux_disks()
+        if sys_name == "windows":
+            return self._list_windows_disks()
         return self._list_mock_disks()
 
     def get_disk(self, disk_id: str) -> Optional[UsbDiskInfo]:
@@ -66,7 +69,10 @@ class UsbDiskManager:
             self._ejected_mock_ids.add(disk_id)
             return True, f"硬盘 [{disk.label}] 已同步缓存并安全弹出，现在可以拔出。"
 
-        if platform.system().lower() != "linux":
+        sys_name = platform.system().lower()
+        if sys_name == "windows":
+            return self._eject_windows_disk(disk)
+        if sys_name != "linux":
             return True, f"硬盘 [{disk.label}] 已完成缓存同步。"
 
         try:
@@ -145,6 +151,135 @@ class UsbDiskManager:
                 )
             )
         return disks
+
+    def _list_windows_disks(self) -> List[UsbDiskInfo]:
+        """
+        Windows 生产模式识别外接 USB U 盘与移动硬盘：
+        按 BusType=USB 筛选（同时覆盖 Removable U 盘和 Fixed USB 移动硬盘/SSD），
+        自动排除 C: 系统盘与 DATA_ROOT 所在盘符（如 Z:）。
+        """
+        ps_script = (
+            "$ErrorActionPreference='SilentlyContinue'; "
+            "$items = @(Get-Disk | Where-Object { $_.BusType -eq 'USB' -and -not $_.IsOffline } | ForEach-Object { "
+            "$d = $_; "
+            "$d | Get-Partition | Where-Object { $_.DriveLetter } | ForEach-Object { "
+            "$v = $_ | Get-Volume; "
+            "if ($v -and $v.DriveLetter) { "
+            "[PSCustomObject]@{ "
+            "DriveLetter=[string]$v.DriveLetter; "
+            "Label=[string]$v.FileSystemLabel; "
+            "FileSystem=[string]$v.FileSystemType; "
+            "Size=[int64]$v.Size; "
+            "Free=[int64]$v.SizeRemaining; "
+            "FriendlyName=[string]$d.FriendlyName; "
+            "DiskNumber=[int]$d.Number; "
+            "IsReadOnly=[bool]$d.IsReadOnly "
+            "} } } }); "
+            "if ($items.Count -eq 0) { '[]' } else { ConvertTo-Json -InputObject $items -Compress }"
+        )
+        try:
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps_script],
+                capture_output=True,
+                text=True,
+                timeout=8,
+            )
+            if proc.returncode != 0:
+                logger.warning("PowerShell USB disk query failed: %s", proc.stderr.strip())
+                return []
+            raw_out = (proc.stdout or "").strip()
+            if not raw_out:
+                return []
+            return self._parse_windows_usb_json(raw_out)
+        except Exception as exc:
+            logger.warning("Windows USB disk scan error: %s", exc)
+            return []
+
+    def _parse_windows_usb_json(self, raw_json: str) -> List[UsbDiskInfo]:
+        data = json.loads(raw_json)
+        if isinstance(data, dict):
+            data = [data]
+
+        excluded_letters = {"C"}
+        data_root_str = str(self.settings.data_root or "").strip()
+        if len(data_root_str) >= 2 and data_root_str[1] == ":":
+            excluded_letters.add(data_root_str[0].upper())
+
+        disks: List[UsbDiskInfo] = []
+        for item in data:
+            letter = str(item.get("DriveLetter") or "").strip().upper().rstrip(":")
+            if not letter or letter in excluded_letters:
+                continue
+            mount_point = f"{letter}:\\"
+            mp_path = Path(mount_point)
+            if not mp_path.exists():
+                continue
+
+            try:
+                usage = shutil.disk_usage(mp_path)
+                total_b = usage.total
+                free_b = usage.free
+                used_b = usage.used
+            except OSError:
+                total_b = int(item.get("Size") or 0)
+                free_b = int(item.get("Free") or 0)
+                used_b = max(0, total_b - free_b)
+
+            fstype = str(item.get("FileSystem") or "unknown").lower()
+            writable = (not bool(item.get("IsReadOnly"))) and self._check_writable(mp_path)
+            warnings = self._build_fs_warnings(fstype, writable)
+            label = str(item.get("Label") or "").strip() or str(item.get("FriendlyName") or "").strip() or f"USB ({letter}:)"
+            disk_num = item.get("DiskNumber", 0)
+            device = f"{letter}: (Disk {disk_num})"
+            disk_id = hashlib.sha1(f"win:{letter}:{disk_num}".encode()).hexdigest()[:12]
+
+            disks.append(
+                UsbDiskInfo(
+                    disk_id=disk_id,
+                    device=device,
+                    label=f"{label} ({letter}:)",
+                    mount_point=mount_point,
+                    filesystem=fstype,
+                    total_bytes=total_b,
+                    free_bytes=free_b,
+                    used_bytes=used_b,
+                    is_writable=writable,
+                    is_removable=True,
+                    is_mock=False,
+                    warnings=warnings,
+                )
+            )
+        return disks
+
+    def _eject_windows_disk(self, disk: UsbDiskInfo) -> Tuple[bool, str]:
+        letter = disk.mount_point.strip().rstrip("\\").rstrip(":").upper()
+        if len(letter) != 1 or not letter.isalpha():
+            return False, f"无效的 Windows 盘符: {disk.mount_point}"
+
+        ps_eject = (
+            f"$drive = '{letter}:'; "
+            "$shell = New-Object -ComObject Shell.Application; "
+            "$ns = $shell.Namespace(17); "
+            "$item = $ns.ParseName($drive); "
+            "if ($null -eq $item) { Write-Error '未找到盘符'; exit 1 }; "
+            "$item.InvokeVerb('Eject'); "
+            "Start-Sleep -Milliseconds 1200"
+        )
+        try:
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps_eject],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            if proc.returncode != 0:
+                return False, f"触发弹出失败：{proc.stderr.strip() or '请关闭占用该盘的窗口后重试'}"
+            if not Path(f"{letter}:\\").exists():
+                return True, f"硬盘 [{disk.label}] 已安全弹出，现在可以拔出。"
+            return True, f"已向 Windows 发送安全弹出指令，请在右下角确认「安全删除硬件」提示后拔出 [{disk.label}]。"
+        except Exception as exc:
+            logger.exception("Windows eject disk %s failed", disk.disk_id)
+            return False, f"安全弹出异常: {exc}"
 
     def _list_linux_disks(self) -> List[UsbDiskInfo]:
         disks: List[UsbDiskInfo] = []

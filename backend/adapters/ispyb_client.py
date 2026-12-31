@@ -51,7 +51,8 @@ class ISPyBAdapter:
         self.settings = settings
         self._mock_sessions: List[BeamlineSession] = []
         self._mock_collections: Dict[int, List[DataCollectionItem]] = {}
-        if self.settings.is_mock or self.settings.effective_ispyb_mode == "mock":
+        # 仅在 APP_MODE=mock 沙盒模式下生成模拟数据，生产模式绝不向真实 DATA_ROOT 写任何文件
+        if self.settings.is_mock:
             self._ensure_mock_datasets()
 
     def map_storage_path(self, raw_path: str) -> str:
@@ -69,6 +70,14 @@ class ISPyBAdapter:
         for src_prefix, dst_prefix in self.settings.parsed_path_rewrite_map.items():
             if normalized == src_prefix or normalized.startswith(src_prefix + "/"):
                 return dst_prefix + normalized[len(src_prefix) :]
+
+        # 若 DATA_ROOT 配置为非 /ramdisk 路径（如 Windows 映射盘 Z:\ 或 \\10.30.61.93\ramdisk），自动透明重映射
+        data_root_raw = (self.settings.data_root or "").strip()
+        if data_root_raw and data_root_raw.replace("\\", "/").rstrip("/") != "/ramdisk":
+            if normalized == "/ramdisk" or normalized.startswith("/ramdisk/"):
+                rel = normalized[len("/ramdisk") :].lstrip("/")
+                base = Path(data_root_raw)
+                return str((base / rel) if rel else base)
         return normalized
 
     def get_sessions_for_user(self, user: UserInfo) -> List[BeamlineSession]:
