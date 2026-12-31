@@ -136,6 +136,7 @@ def list_collections(
 @router.get("/browse", response_model=DirectoryBrowseResponse)
 def browse_directory(
     path: Optional[str] = Query(default=None, description="待浏览目录，留空则返回首个授权根目录"),
+    limit: int = Query(default=300, ge=50, le=50000, description="单页最大返回文件数（子文件夹始终全部返回）"),
     user: UserInfo = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> DirectoryBrowseResponse:
@@ -161,61 +162,69 @@ def browse_directory(
     except PathAccessError:
         parent_path = None
 
+    # 使用 os.scandir()：在 Windows SMB 与 Linux NFS 下直接复用目录项元数据，避免逐文件网络 stat() 与子目录递归 os.walk() 阻塞
+    dir_items: List[Tuple[str, str, float]] = []
+    file_items: List[Tuple[str, str, int, float]] = []
+
+    try:
+        with os.scandir(target) as it:
+            for entry in it:
+                try:
+                    is_dir = entry.is_dir(follow_symlinks=False)
+                    st = entry.stat(follow_symlinks=False)
+                    if is_dir:
+                        dir_items.append((entry.name, entry.path, st.st_mtime))
+                    else:
+                        file_items.append((entry.name, entry.path, st.st_size, st.st_mtime))
+                except OSError:
+                    continue
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"读取目录失败: {exc}") from exc
+
+    # 文件夹按最新修改时间倒序（当天新实验目录置顶）；文件按名称正序（00001.cbf -> 10319.cbf）
+    dir_items.sort(key=lambda x: (-x[2], x[0].lower()))
+    file_items.sort(key=lambda x: x[0].lower())
+
+    total_entries = len(dir_items) + len(file_items)
+    truncated = len(file_items) > limit
+    visible_files = file_items[:limit] if truncated else file_items
+
     entries: List[FileNode] = []
-    # 文件夹优先，且按最新修改时间倒序排列（当天新采集的日期目录永远排在最前面）
-    children_with_stat = []
-    for child in target.iterdir():
-        try:
-            st = child.stat()
-            children_with_stat.append((child, st))
-        except OSError:
-            continue
-
-    # 文件夹优先且按最新修改时间倒序（当天实验目录置顶）；文件按文件名正序排列（00001.cbf -> 10319.cbf）
-    children_with_stat.sort(
-        key=lambda item: (
-            0 if item[0].is_dir() else 1,
-            -item[1].st_mtime if item[0].is_dir() else 0,
-            item[0].name.lower(),
+    for name, fpath, mtime_ts in dir_items:
+        entries.append(
+            FileNode(
+                name=name,
+                path=fpath,
+                is_dir=True,
+                size_bytes=-1,
+                file_count=-1,
+                modified_at=datetime.fromtimestamp(mtime_ts).strftime("%Y-%m-%d %H:%M:%S"),
+                category=_classify_dir_name(name),
+            )
         )
-    )
 
-    for child, st in children_with_stat:
-        mtime = datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
-
-        if child.is_dir():
-            sz, cnt = _calc_dir_stats_bounded(child)
-            cat = _classify_dir_name(child.name)
-            entries.append(
-                FileNode(
-                    name=child.name,
-                    path=str(child.resolve()),
-                    is_dir=True,
-                    size_bytes=sz,
-                    file_count=cnt,
-                    modified_at=mtime,
-                    category=cat,
-                )
+    for name, fpath, size_b, mtime_ts in visible_files:
+        suffix = os.path.splitext(name)[1].lower()
+        cat = "raw" if suffix in (".cbf", ".h5", ".img") else "other"
+        entries.append(
+            FileNode(
+                name=name,
+                path=fpath,
+                is_dir=False,
+                size_bytes=size_b,
+                file_count=1,
+                modified_at=datetime.fromtimestamp(mtime_ts).strftime("%Y-%m-%d %H:%M:%S"),
+                category=cat,
             )
-        else:
-            cat = "raw" if child.suffix.lower() in (".cbf", ".h5", ".img") else "other"
-            entries.append(
-                FileNode(
-                    name=child.name,
-                    path=str(child.resolve()),
-                    is_dir=False,
-                    size_bytes=st.st_size,
-                    file_count=1,
-                    modified_at=mtime,
-                    category=cat,
-                )
-            )
+        )
 
     return DirectoryBrowseResponse(
         current_path=str(target),
         parent_path=parent_path,
         allowed_roots=allowed_roots,
         entries=entries,
+        total_entries=total_entries,
+        truncated=truncated,
     )
 
 

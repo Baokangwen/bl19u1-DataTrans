@@ -539,13 +539,22 @@
   }
 
   // ==================== 步骤 2：我的数据文件夹 ====================
-  async function loadDirectory(path) {
+  async function loadDirectory(path, limit = 300) {
+    const wrap = $("file-list-wrap");
+    if (wrap) {
+      wrap.style.opacity = "0.55";
+    }
     try {
-      const qs = path ? `?path=${encodeURIComponent(path)}` : "";
+      const params = new URLSearchParams();
+      if (path) params.set("path", path);
+      if (limit !== 300) params.set("limit", String(limit));
+      const qs = params.toString() ? `?${params.toString()}` : "";
       state.browseData = await api(`/api/data/browse${qs}`);
       renderDirectory();
     } catch (err) {
       showToast(err.message, "error");
+    } finally {
+      if (wrap) wrap.style.opacity = "1";
     }
   }
 
@@ -594,9 +603,9 @@
         const countText = !e.is_dir
           ? "文件"
           : e.file_count < 0
-          ? "大目录（拷贝时统计）"
+          ? "文件夹"
           : `${e.file_count} 个文件`;
-        const sizeText = e.size_bytes < 0 ? "大目录" : fmtBytes(e.size_bytes);
+        const sizeText = e.size_bytes < 0 ? "—" : fmtBytes(e.size_bytes);
 
         return `
           <tr>
@@ -604,7 +613,7 @@
               <input type="checkbox" class="row-cb"
                      data-path="${escapeHtml(e.path)}"
                      data-name="${escapeHtml(e.name)}"
-                     data-size="${Math.max(0, e.size_bytes)}"
+                     data-size="${e.size_bytes}"
                      ${checked ? "checked" : ""} />
             </td>
             <td>${nameCell}</td>
@@ -616,20 +625,33 @@
       })
       .join("");
 
+    const truncBanner = d.truncated
+      ? `<div style="padding:10px 14px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#475569;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+           <span>当前目录共有 <strong>${d.total_entries}</strong> 项，为保证流畅仅预览前 ${d.entries.length} 项（如需拷整个目录，直接返回上一级勾选该文件夹即可一键全拷）。</span>
+           <button type="button" class="btn btn-subtle btn-sm" id="load-all-entries-btn">展开全部 ${d.total_entries} 项</button>
+         </div>`
+      : "";
+
     wrap.innerHTML = `
       <table class="file-table">
         <thead>
           <tr>
             <th style="width:44px"><input type="checkbox" id="check-all-cb" ${allChecked ? "checked" : ""} /></th>
             <th>文件夹 / 文件名（点击文件夹可进入查看）</th>
-            <th>包含文件</th>
+            <th>类型</th>
             <th>大小</th>
             <th>更新时间</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
       </table>
+      ${truncBanner}
     `;
+
+    const loadAllBtn = $("load-all-entries-btn");
+    if (loadAllBtn) {
+      loadAllBtn.addEventListener("click", () => loadDirectory(d.current_path, Math.min(50000, d.total_entries + 100)));
+    }
 
     $("check-all-cb").addEventListener("change", (e) => {
       const checked = e.target.checked;
@@ -672,12 +694,18 @@
 
   function updateActionBar() {
     let total = 0;
+    let hasUnknownDir = false;
     for (const item of state.selectedItems.values()) {
-      total += item.size_bytes || 0;
+      if ((item.size_bytes ?? -1) < 0) {
+        hasUnknownDir = true;
+      } else {
+        total += item.size_bytes || 0;
+      }
     }
     const count = state.selectedItems.size;
     $("selected-count").textContent = String(count);
-    $("selected-size").textContent = fmtBytes(total);
+    $("selected-size").textContent =
+      count === 0 ? "0 B" : hasUnknownDir ? (total > 0 ? `${fmtBytes(total)} + 文件夹（拷贝时自动计算）` : "拷贝时自动计算") : fmtBytes(total);
     $("clear-sel-btn").classList.toggle("hidden", count === 0);
     $("direct-download-btn").disabled = count === 0;
     $("start-autosync-btn").disabled = count === 0 || !state.selectedDiskId;

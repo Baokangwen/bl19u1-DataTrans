@@ -90,6 +90,8 @@ class DirectoryBrowseResponse(BaseModel):
     parent_path: Optional[str] = None
     allowed_roots: List[str] = Field(default_factory=list)
     entries: List[FileNode] = Field(default_factory=list)
+    total_entries: int = 0
+    truncated: bool = False
 
 
 class UsbDiskInfo(BaseModel):
