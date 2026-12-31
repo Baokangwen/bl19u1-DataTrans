@@ -552,16 +552,12 @@
     $("current-browse-path").textContent = d.current_path;
     $("browse-up-btn").disabled = !d.parent_path;
 
-    // 多个根目录时才显示切换下拉框（清晰标注实验目录 vs 自动处理目录）
+    // 多个根目录时才显示切换下拉框
     const rootSel = $("allowed-root-select");
     if (d.allowed_roots.length > 1) {
       rootSel.classList.remove("hidden");
       rootSel.innerHTML = d.allowed_roots
-        .map((r) => {
-          const low = r.replaceAll("\\", "/").toLowerCase();
-          const tag = low.includes("/visitor/") ? "实验数据目录 · " : "处理/专属目录 · ";
-          return `<option value="${escapeHtml(r)}" ${d.current_path.startsWith(r) ? "selected" : ""}>${tag}${escapeHtml(r)}</option>`;
-        })
+        .map((r) => `<option value="${escapeHtml(r)}" ${d.current_path.startsWith(r) ? "selected" : ""}>${escapeHtml(r)}</option>`)
         .join("");
     } else {
       rootSel.classList.add("hidden");

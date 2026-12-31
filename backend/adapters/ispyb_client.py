@@ -95,8 +95,8 @@ class ISPyBAdapter:
         """
         汇总当前用户合法可访问的存储根目录：
         - 管理员：开放整个 /ramdisk 便于线站协助排查
-        - 普通用户：严格锁定到本人 opid 专属目录（优先 /ramdisk/visitor/<username>，兼容 /ramdisk/<username>），
-          防止因 MXCuBE 历史上误填他人路径导致跨 opid 越权，也不受 ISPyB 临时波动影响。
+        - 普通用户：严格锁定到本人 /ramdisk/<opid+number> 专属目录，
+          防止跨 opid 越权，也不受 ISPyB 临时波动影响。
         """
         roots: List[str] = []
         if user.role == UserRole.ADMIN:
@@ -105,7 +105,7 @@ class ISPyBAdapter:
                 roots.append(root)
             return roots
 
-        # 1. 优先按用户名直达本人专属目录（如 /ramdisk/visitor/opid501620 与 /ramdisk/opid501620）
+        # 1. 优先按用户名直达本人专属目录（如 /ramdisk/opid501620）
         proposals = user.proposals or [user.username]
         for tpl in self.settings.fallback_templates_list:
             for proposal in proposals:
@@ -124,7 +124,7 @@ class ISPyBAdapter:
                     if Path(mapped).exists() and (parts_low & allowed_tokens):
                         roots.append(str(Path(mapped).resolve()))
 
-        # 去重且去掉被父目录包含的子目录（保留顺序：/ramdisk/visitor/<opid> 优先）
+        # 去重且去掉被父目录包含的子目录（按模板优先级保持顺序：/ramdisk/<opid> 永远在第一位）
         unique_paths = list(dict.fromkeys(roots))
         pruned: List[str] = []
         for p in sorted(unique_paths, key=len):
@@ -132,10 +132,8 @@ class ISPyBAdapter:
             if any(p_path == Path(parent) or Path(parent) in p_path.parents for parent in pruned):
                 continue
             pruned.append(p)
-        # 确保含 /visitor/ 的标准目录排在最前，登录后默认直接打开它
-        pruned.sort(key=lambda p: (0 if "visitor" in p.lower() else 1, len(p)))
 
-        # 若有多个专属根目录（如 /ramdisk/visitor/opidX 与 /ramdisk/opidX），隐藏完全为空的副目录减少干扰
+        # 若存在多个候选目录，隐藏完全为空的副目录减少干扰
         if len(pruned) > 1:
             non_empty = [p for p in pruned if self._dir_has_any_entry(Path(p))]
             if non_empty:

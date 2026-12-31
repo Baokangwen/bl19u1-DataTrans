@@ -49,8 +49,8 @@ class Settings(BaseSettings):
     # NFS / 存储与路径映射
     data_root: str = "/ramdisk"
     path_rewrite_map: str = ""  # 例如: /ramdisk:/mnt/ramdisk
-    # 用户专属根目录模板（按优先级排列，普通用户登录直达 /ramdisk/visitor/<opid>）
-    fallback_user_root_templates: str = "/ramdisk/visitor/{username},/ramdisk/{username},/ramdisk/visitor/{proposal},/ramdisk/{proposal}"
+    # 用户专属根目录模板（按优先级排列，普通用户登录直达 /ramdisk/<opid+number>）
+    fallback_user_root_templates: str = "/ramdisk/{username},/ramdisk/{proposal}"
 
     # USB 移动硬盘与拷贝调优
     usb_mount_roots: str = "/run/media,/media,/mnt/usb"
