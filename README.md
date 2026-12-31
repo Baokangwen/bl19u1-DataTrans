@@ -1,80 +1,90 @@
 # MX Beamline DataTrans — 大分子晶体学线站用户数据拷贝系统
 
-借鉴 **ESRF MX Backup Software & Data Portal** 理念，专为 **Pilatus 6M + NFS (`/ramdisk`) + LLDAP + ISPyB + MXCuBE** 环境设计的极简、高可靠线站用户数据拷贝系统。
+借鉴 **ESRF MX Backup Software & Data Portal** 理念，专为 **BL19U1（Pilatus 6M + `/ramdisk` + LLDAP + ISPyB + MXCuBE）** 设计的极简、高可靠线站用户数据拷贝系统，**同时支持 Windows 与 Linux 拷贝工作站生产部署**。
 
 ## 核心特性
 
-- **同步辐射分屏登录 + LLDAP 统一认证**：直接对接 `lldap/lldap:stable`（端口 `3890`，`dc=beamline,dc=local`），登录后仅展示本人课题数据，彻底隔离他人目录。
+- **同步辐射分屏登录 + 真实 LLDAP 统一认证**：
+  - 直接对接 `lldap/lldap:stable`（LDAP 端口 `3890`，Base DN `dc=beamline,dc=local`）；
+  - 自动识别 `lldap_admin / Manager / Localcontact` 为管理员、`User / Industrial` 等 `opid+number` 为普通用户；
+  - 普通用户登录后**直达本人专属目录 `/ramdisk/<opid+number>`**（Windows 映射盘 `Z:\<opid+number>`），严格隔离，彻底看不到他人数据。
 - **极简左右分栏工作台（一看就懂）**：
-  - **左栏（移动硬盘 / U 盘）**：自动识别外接硬盘与容量，**双击硬盘卡片**即可进入硬盘浏览子目录或**新建文件夹**（默认按 `BL19U1_课题_日期` 自动建目录，也可指定子目录或根目录）。
-  - **右栏（我的实验数据）**：直接展示当前用户有权限的数据文件夹（后端结合 ISPyB 采集路径与用户根目录自动聚合白名单，解决 MXCuBE 路径不固定问题）。
+  - **左栏（移动硬盘 / U 盘）**：自动识别所有外接 USB 盘（Linux 走 `lsblk + udisksctl`，Windows 按 `BusType=USB` 识别 U 盘与移动硬盘并自动屏蔽 `C:` 与源数据盘 `Z:`）；**双击硬盘卡片**即可浏览子目录或**新建文件夹**（未指定时默认自动创建 `BL19U1_课题_日期`）。
+  - **右栏（我的实验数据）**：底层采用 **`os.scandir()`** 秒开大目录（零递归阻塞），文件夹按**最新修改时间倒序**置顶、`.cbf` 文件按文件名**正序排列**（`00001.cbf → 10319.cbf`），万帧目录默认流畅预览前 300 项并支持一键展开。
 - **三种取数方式，覆盖全部场景**：
-  1. **增量拷贝到 U 盘**：基于调优 `rsync`（`-rltW --inplace --modify-window=2`，禁用 `-z`），自动跳过已拷 `.cbf` 文件，支持 **「再次增量补齐」**。
-  2. **边采边拷（自动同步）**：每 30 秒后台自动增量同步新增数据，自动跳过 3 秒内刚修改的未落盘帧；支持 **「立即同步一次」** 和 **「停止并最终补齐」**（自动校验并生成随盘交付报告 `SYNC_REPORT_*.txt`）。
-  3. **下载到本机 (`.tar`)**：局域网其他电脑登录网页即可通过一次性票据进行**无压缩流式 PAX `.tar`** 极速下载（不占服务器临时空间、不吃浏览器内存）。
+  1. **增量拷贝到 U 盘**：Linux 下调用调优 `rsync`（`-rltW --inplace --modify-window=2`，禁用 `-z`），Windows 下采用 4MB 大块顺序读写；自动跳过已拷 `.cbf`，完成后提供一键 **「再次增量补齐」**。
+  2. **边采边拷（自动同步）**：每 30 秒后台自动增量同步新增数据，自动跳过 3 秒内刚修改的未写完帧；拷齐后绿色显示 **「当前已全部同步 · 等待新数据」** 且**绝不自动停止**（安心等待后台 `fastdp / autoPROC / XDS` 处理结果落盘），实验全部结束后点 **「结束同步并校验」** 生成 `SYNC_REPORT_*.txt` 并解锁安全弹出。
+  3. **下载到本机 (`.tar`)**：局域网电脑通过一次性票据进行**4 线程预读 + 无压缩流式 PAX `.tar`** 直传（不占服务器临时空间、不吃浏览器内存）。
 - **多组并发与安全保护（适合 2~3 组同时拷盘）**：
-  - **防串盘占用锁**：某块硬盘正在拷贝或自动同步时，其他用户界面自动置灰标记「占用中」且禁止选择或误弹出（不泄露占用人账号）。
-  - **全局总带宽自动平分**：管理员可在右上角「管理设置」调整全局限速（60 / 100 / 200 MB/s），多组同时拷盘自动平分带宽，保护 `/ramdisk` 单机 NFS 不影响 Pilatus 6M 采数。
-  - **精准报错定位与断点续拷**：精确指出**出错文件夹**、**出错文件名**及中文原因（空间满/掉盘/I/O 错误/只读/无权限），致命错误立即中断、非致命单文件记录跳过，支持一键 **「继续增量续拷」**。
-  - **随盘报告 & 一键安全弹出**：自动生成 `COPY_REPORT_*.txt` / `SYNC_REPORT_*.txt`，后台执行 `sync + udisksctl unmount + power-off` 后提示安全拔盘。
-- **100% 离线内网运行**：前端零外部 CDN 依赖，直接由 FastAPI 托管。
+  - **防串盘占用锁**：某盘正在拷贝或同步时，其他用户界面自动置灰标红「占用中」且禁止选择或误弹出（隐藏占用者账号）。
+  - **全局总带宽自动平分**：管理员可在右上角「管理设置」切换限速（60 / 100 / 200 MB/s），多组同时拷盘自动平分带宽，保护 `/ramdisk` 不影响采数。
+  - **精准报错定位与断点续拷**：精确展示**出错文件夹**、**出错文件名**及中文诊断原因，致命错误立即中断、非致命单文件记录跳过，支持一键 **「继续增量续拷」**。
+- **100% 离线内网运行**：前端零外部 CDN，配置完依赖后**可彻底断开互联网**，仅保留线站内网即可长期稳定运行。
 
 ---
 
-## 快速本地体验（默认 Mock 模拟模式，Windows / Linux 均可运行）
+## 快速本地开发 / 演示（Mock 模拟模式）
+
+需要 **Python 3.9+**（推荐 3.10 / 3.11）：
 
 ```bash
-# 1. 创建虚拟环境并安装依赖
 python -m venv .venv
-# Windows PowerShell:
-.\.venv\Scripts\Activate.ps1
-# Linux / macOS:
-# source .venv/bin/activate
-
+# Windows PowerShell: .\.venv\Scripts\Activate.ps1
+# Linux: source .venv/bin/activate
 pip install -r requirements.txt
 
-# 2. 启动服务（局域网其他电脑可通过 http://<本机IP>:8000 访问）
 uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 浏览器打开：`http://127.0.0.1:8000`
 
-### Mock 模式内置测试账号
-| 用户名 | 密码 | 角色 | 说明 |
-| :--- | :--- | :--- | :--- |
-| `mxuser1` | `mx123456` | 普通用户 | 课题 `mx202601`，含 3 组模拟 Pilatus 6M `.cbf` 数据集与自动处理结果 |
-| `mxuser2` | `mx123456` | 普通用户 | 课题 `mx202602`，用于测试跨课题隔离与多组并发硬盘占用锁 |
-| `admin` | `Admin123456!` | 线站管理员 | 右上角「管理设置」可调全局 NFS 保护限速与查看全员审计日志 |
+---
+
+## 生产部署方案一：Windows 拷贝工作站（当前试运行）
+
+适用于已将 `\\10.30.61.93\ramdisk` 映射为 `Z:` 盘的 Windows 10/11 拷贝机：
+
+1. 安装 **Python 3.11**（如原机为 Python 3.6 可并存安装）并创建虚拟环境：
+   ```powershell
+   git clone https://github.com/Baokangwen/bl19u1-DataTrans.git
+   cd bl19u1-DataTrans
+   & "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe" -m venv .venv
+   .\.venv\Scripts\pip.exe install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+   ```
+2. 复制 [.env.example](.env.example) 为 `.env` 并设置生产参数：
+   - `APP_MODE=production`、`AUTH_MODE=lldap`、`ISPYB_MODE=mysql`
+   - `LLDAP_HOST=10.30.61.223`、`LLDAP_PORT=3890`、`LLDAP_BASE_DN=dc=beamline,dc=local`
+   - `ISPYB_DB_HOST=10.30.61.230`、`ISPYB_DB_NAME=pydb`（建议使用仅 `SELECT` 权限的只读账号）
+   - `DATA_ROOT=Z:\`（或 `\\10.30.61.93\ramdisk`）
+   - `FALLBACK_USER_ROOT_TEMPLATES=/ramdisk/{username},/ramdisk/{proposal}`
+3. **一键配置后台静默运行 + 开机自启**（无黑框、保留 `Z:` 盘访问与 USB 安全弹出，日志输出到 `logs\server.log`）：
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\deploy\windows\install_autostart.ps1
+   ```
+   - 更新代码后重启：`git pull` + `powershell -ExecutionPolicy Bypass -File .\deploy\windows\restart_service.ps1`
+   - 停止并卸载自启：`powershell -ExecutionPolicy Bypass -File .\deploy\windows\stop_and_uninstall.ps1`
+4. **Windows 优化建议**：将 `Z:\` 与外接盘加入 Windows Defender 排除项；电源计划设为永不休眠；放行防火墙 8000 端口。
 
 ---
 
-## 生产环境部署（CentOS / Ubuntu Linux 拷贝工作站）
+## 生产部署方案二：Linux 拷贝工作站（推荐长期正式方案）
 
-### 1. 只读挂载 NFS 数据服务器
-参考 [deploy/fstab.example](deploy/fstab.example)，在拷贝工作站上以**只读**方式挂载 `/ramdisk`：
-```bash
-sudo mkdir -p /ramdisk
-sudo mount -t nfs -o ro,noatime,nodiratime,rsize=1048576,wsize=1048576 10.30.61.80:/ramdisk /ramdisk
-```
+推荐 **Ubuntu 22.04 / 24.04 LTS** 或 **Rocky Linux 9**（内核 ≥ 5.15，原生支持高速内核态 `ntfs3` 与 `exfat`）：
 
-### 2. 配置环境变量
-复制 [.env.example](.env.example) 为 `.env` 并修改生产参数：
-- `APP_MODE=production`
-- `LLDAP_HOST=<LLDAP服务器IP>`、`LLDAP_PORT=3890`、`LLDAP_BASE_DN=dc=beamline,dc=local`
-- `ISPYB_MODE=mysql`（或 `api`）并配置只读数据库账号或 API 地址
-- `DATA_ROOT=/ramdisk`
-
-### 3. 启动方式（二选一）
-- **systemd 托管（推荐，直接调用宿主机 `udisksctl` 安全弹出）**：参考 [deploy/mx-datatrans.service](deploy/mx-datatrans.service)
-- **Docker Compose 部署**：参考 [deploy/docker-compose.yml](deploy/docker-compose.yml)
+1. 按 [deploy/fstab.example](deploy/fstab.example) **只读挂载** `/ramdisk`：
+   ```bash
+   sudo mkdir -p /ramdisk
+   sudo mount -t nfs -o ro,noatime,nodiratime,rsize=1048576,wsize=1048576 10.30.61.80:/ramdisk /ramdisk
+   ```
+2. 拉取本仓库，直接复用 Windows 调好的 `.env`，仅将 `DATA_ROOT=Z:\` 改为 **`DATA_ROOT=/ramdisk`**（可将 `data/datatrans_audit.db` 一并迁入保留审计记录）。
+3. 使用 [deploy/mx-datatrans.service](deploy/mx-datatrans.service)（推荐，原生调用 `rsync` 与 `udisksctl` 安全断电）或 [deploy/docker-compose.yml](deploy/docker-compose.yml) 托管开机自启。
 
 ---
 
-## 文档与测试
+## 联调工具、文档与测试
 
+- LLDAP 连通性验证：`python scripts/test_lldap.py --host 10.30.61.223 --port 3890 --user <账号> --password "<密码>"`
+- ISPyB 只读验证：`python scripts/test_ispyb.py --user opid501620`
 - 架构设计文档：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- Word 版用户与管理员操作手册：[docs/BL19U1_MX_DataTrans_操作手册.docx](docs/BL19U1_MX_DataTrans_操作手册.docx)
-- 运行自动化测试：
-```bash
-pytest -v
-```
+- 带图 Word 操作手册：[docs/BL19U1_MX_DataTrans_操作手册.docx](docs/BL19U1_MX_DataTrans_操作手册.docx)
+- 自动化测试：`pytest -v`（全部 8 项端到端测试）

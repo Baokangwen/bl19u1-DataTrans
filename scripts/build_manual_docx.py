@@ -5,12 +5,12 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from docx import Document
-from PIL import Image as PILImage
-from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL
+from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
-from docx.shared import Cm, Inches, Pt, RGBColor
+from docx.shared import Cm, Pt, RGBColor
+from PIL import Image as PILImage
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 IMG_DIR = PROJECT_ROOT / "docs" / "manual_images"
@@ -70,7 +70,6 @@ def add_heading_1(doc: Document, text: str) -> None:
     p.paragraph_format.space_before = Pt(16)
     p.paragraph_format.space_after = Pt(8)
     p.paragraph_format.keep_with_next = True
-    # 底部蓝色分割线
     pBdr = parse_xml(
         f'<w:pBdr {nsdecls("w")}><w:bottom w:val="single" w:sz="10" w:space="4" w:color="0F4C81"/></w:pBdr>'
     )
@@ -211,7 +210,6 @@ def add_figure_slot(doc: Document, fig_num: int, filename: str, caption: str, gu
         p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
         p_img.paragraph_format.space_before = Pt(0)
         p_img.paragraph_format.space_after = Pt(0)
-        # 经 Pillow 统一转标准 PNG 流，兼容无 JFIF 头的 JPEG / WebP 等截图格式
         buf = io.BytesIO()
         with PILImage.open(img_path) as im:
             im.convert("RGB").save(buf, format="PNG")
@@ -272,7 +270,6 @@ def add_page_number_footer(section) -> None:
 def build_manual() -> Path:
     doc = Document()
 
-    # 页面边距设置 (A4)
     section = doc.sections[0]
     section.page_width = Cm(21.0)
     section.page_height = Cm(29.7)
@@ -283,7 +280,6 @@ def build_manual() -> Path:
     section.different_first_page_header_footer = True
     add_page_number_footer(section)
 
-    # 设置正文默认样式字体
     normal_style = doc.styles["Normal"]
     normal_style.font.name = "微软雅黑"
     normal_style._element.rPr.rFonts.set(qn("w:eastAsia"), "微软雅黑")
@@ -314,7 +310,7 @@ def build_manual() -> Path:
 
     p_sub = doc.add_paragraph()
     p_sub.paragraph_format.space_after = Pt(24)
-    rs = p_sub.add_run("MX Beamline DataTrans（v1.0）\n现场拷盘 · 边采边拷自动同步 · 局域网本机下载 · 线站运维管理")
+    rs = p_sub.add_run("MX Beamline DataTrans（v1.1 生产实测版）\n现场拷盘 · 边采边拷自动同步 · 局域网本机下载 · Windows/Linux 运维管理")
     apply_run_font(rs, size_pt=12.5, color=ACCENT)
 
     for _ in range(4):
@@ -326,8 +322,9 @@ def build_manual() -> Path:
         rows=[
             ("适用线站", "BL19U1 大分子晶体学线站（Pilatus 6M + MXCuBE + ISPyB + LLDAP）"),
             ("适用对象", "到站开展晶体衍射实验的科研用户、线站值班人员与系统管理员"),
-            ("核心架构", "借鉴 ESRF MX Backup & Data Portal 理念，源存储只读隔离，纯内网运行"),
-            ("文档版本", "v1.0（2026年12月）"),
+            ("数据目录规则", "普通用户登录直达 /ramdisk/<opid+number>（Windows 拷贝机映射为 Z:\\<opid+number>）"),
+            ("运行模式", "纯内网零外链运行（可断互联网）；同时支持 Windows 备份机与 Linux 备份机"),
+            ("文档版本", "v1.1（2027年1月 · 已同步真实 LLDAP/ISPyB 联调与后台自启）"),
         ],
         col_widths_cm=[4.2, 12.0],
     )
@@ -340,16 +337,16 @@ def build_manual() -> Path:
     add_heading_2(doc, "1.1 系统简介")
     add_body(
         doc,
-        "MX DataTrans 是专为大分子晶体学线站打造的专用数据拷贝平台，运行于控制室独立拷贝工作站上。用户无需手动配置 FileZilla、SFTP 端口或复杂命令行，只需使用线站分配的 LLDAP 账号登录网页，即可在极简的左右分栏界面中看到自己的实验数据文件夹，一键将数据安全、高速地拷贝到移动硬盘或下载到局域网本机。",
+        "MX DataTrans 是专为 BL19U1 大分子晶体学线站打造的专用数据拷贝平台，运行于控制室独立拷贝工作站上。用户无需手动配置 FileZilla、SFTP 端口或记忆路径，只需使用线站分配的 LLDAP 账号（如 opid501620）登录网页，即可在极简的左右分栏界面中直接看到本人专属目录，一键高速拷贝到移动硬盘或下载到局域网本机。",
     )
     add_styled_table(
         doc,
         headers=["对比维度", "传统 FileZilla (SFTP)", "MX DataTrans 专用拷贝系统"],
         rows=[
-            ("操作门槛", "需手动填 IP/端口/路径，易找错目录", "登录即只看到本人文件夹，勾选即可一键拷贝"),
-            ("Pilatus 6M 拷贝速度", "25~55 MB/s（数万个 .cbf 握手 + SSH 加密慢）", "90~150+ MB/s（零加密、顺序写盘，快 2~4 倍）"),
-            ("边采边拷能力", "反复弹窗确认覆盖，易漏新帧", "支持手动增量补齐 + 全自动每 30 秒边采边拷"),
-            ("数据与采数安全", "易误删文件或多人并发打满 NFS 拖慢采数", "源目录内核级只读、全局限速自动平分、防串盘锁定"),
+            ("操作门槛", "需手动填 IP/端口/路径，易找错目录", "登录直达本人 <opid> 文件夹，勾选即可一键拷贝"),
+            ("Pilatus 6M 拷贝速度", "25~55 MB/s（数万个 .cbf 握手 + SSH 加密慢）", "零加密 + 大块顺序写盘 / 4 线程预读，快 2~4 倍"),
+            ("边采边拷能力", "反复弹窗确认覆盖，易漏后台处理结果", "支持手动增量补齐 + 全自动每 30 秒边采边拷（不误停）"),
+            ("数据与采数安全", "易误删文件或多人并发打满存储拖慢采数", "只读访问源存储、全局限速自动平分、防串盘锁定"),
             ("结果确认", "无统一清单，热拔盘易丢缓存", "自动校验 + 随盘生成交付报告 + 一键安全弹出"),
         ],
         col_widths_cm=[3.6, 6.2, 6.4],
@@ -357,52 +354,48 @@ def build_manual() -> Path:
 
     add_heading_2(doc, "1.2 移动硬盘准备建议")
     add_bullet(doc, "接口与容量：", "建议携带 USB 3.0 / 3.2 / Type-C 接口的大容量移动硬盘或固态硬盘（Pilatus 6M 单次机时通常产生几十 GB 至数百 GB 数据，建议预留 500 GB 以上可用空间）。")
-    add_bullet(doc, "文件系统格式：", "强烈推荐使用 exFAT（Windows / macOS / Linux 通用）或 NTFS。请勿使用 FAT32（单文件上限 4GB 且海量小文件极慢）或 macOS 专有 APFS/HFS+（Linux 下只读不可写）。")
+    add_bullet(doc, "文件系统格式：", "强烈推荐使用 exFAT（Windows / macOS / Linux 通用）或 NTFS。请勿使用 FAT32（单文件上限 4GB 且海量小文件极慢）或 macOS 专有 APFS/HFS+。")
     add_callout(
         doc,
-        "特别提醒（Windows NTFS 移动硬盘注意事项）",
-        "如果您的 NTFS 移动硬盘上次在 Windows 电脑上未点“安全删除硬件”直接拔出（或电脑开启了快速启动休眠），Linux 拷贝机为保护数据会自动将其挂载为只读，导致无法写入。遇到此提示时，只需将硬盘插回 Windows 电脑执行一次“安全弹出”即可恢复正常。",
+        "多组并发插盘提示（防掉盘）",
+        "支持 2~3 组用户同时拷盘。请将移动硬盘插入桌面带独立 12V 外接电源的 USB 3.2 Hub 上，避免多块机械移动硬盘同时启动导致主板 USB 供电不足而掉盘报错。",
         kind="warn",
     )
 
     # ==================== 第 2 章 ====================
     add_heading_1(doc, "2. 系统访问与账号登录")
-    add_bullet(doc, "控制室拷贝工作站：", "拷贝机屏幕已默认打开本系统页面（如关闭，双击桌面浏览器访问 http://127.0.0.1:8000）。")
-    add_bullet(doc, "局域网其他电脑：", "线站内网的辅助电脑或数据处理机，打开浏览器输入 http://<拷贝机IP>:8000 即可访问，支持多组用户同时各自操作，无需挤在同一台显示器前。")
-    add_bullet(doc, "登录账号：", "输入线站分配的 LLDAP 账号和密码（可点击密码框右侧「显示」核对输入），点击「登录」进入工作台。")
+    add_bullet(doc, "控制室拷贝工作站：", "打开浏览器访问 http://127.0.0.1:8000。")
+    add_bullet(doc, "局域网其他电脑：", "线站内网辅助电脑或办公室/处理机打开浏览器输入 http://<拷贝机IP>:8000 即可访问，多组用户可各自在电脑上操作，无需挤在同一台显示器前。")
+    add_bullet(doc, "登录账号：", "输入线站 LLDAP 账号（填 opid+数字 用户名，如 opid501620，无需填邮箱）及密码，点击「登录」。")
 
     add_figure_slot(
         doc,
         fig_num=1,
         filename="fig1_login.png",
         caption="MX DataTrans 登录界面",
-        guide="浏览器全屏打开登录页（退出登录后按 Ctrl+F5），展示左右分屏同步辐射衍射背景与账号密码表单。",
+        guide="浏览器全屏打开登录页。",
     )
 
     add_callout(
         doc,
-        "数据隐私与只读安全机制",
-        "系统严格依据您的 LLDAP 账号与课题归属（ISPyB）隔离目录权限，登录后只能浏览和拷贝您本人所属课题的数据，完全无法看到其他课题组目录。同时拷贝机对线站 /ramdisk 存储采用内核级只读挂载，任何操作都不会修改或删除原始采集数据。",
+        "数据隔离与离线安全原则",
+        "普通用户登录后只能访问本人专属目录 /ramdisk/<opid+number>（Windows 下为 Z:\\<opid+number>），完全无法查看其他课题组文件夹。系统完全不依赖外网，拷贝机可彻底断开互联网，仅保留线站内网即可运行。",
         kind="info",
     )
 
     # ==================== 第 3 章 ====================
     add_heading_1(doc, "3. 主工作台界面说明")
-    add_body(
-        doc,
-        "登录成功后进入极简左右分栏工作台，所有操作从左到右一目了然：",
-    )
-    add_bullet(doc, "顶部状态栏：", "显示线站标识（BL19U1）、当前登录用户姓名以及「退出登录」按钮（管理员账号还会显示「管理设置」入口）。")
-    add_bullet(doc, "左侧栏（第 ① 步：移动硬盘 / U 盘）：", "列出当前插在拷贝主机上的所有移动硬盘，显示卷标、文件系统类型、可用/总容量以及「安全弹出」按钮；下方蓝框提示当前的 U 盘存放位置。")
-    add_bullet(doc, "右侧栏（第 ② 步：勾选要拷贝的数据文件夹）：", "直接展示您当前账号的实验数据文件夹、文件数量、总大小与更新时间；点击文件夹名称可进入下一级目录，点击表头复选框可一键全选。")
-    add_bullet(doc, "右下区（第 ③ 步：拷贝与同步进度）：", "平时自动隐藏保持界面清爽，发起拷贝或自动同步后自动出现，实时显示进度、速度、剩余时间、报错诊断与安全弹出入口。")
+    add_body(doc, "登录成功后进入极简左右分栏工作台，从左到右一目了然：")
+    add_bullet(doc, "左侧栏（① 移动硬盘 / U 盘）：", "自动识别插在拷贝主机上的所有外接 U 盘与移动硬盘（自动屏蔽系统盘 C: 与源数据盘 Z:），显示卷标、文件系统、可用容量与「安全弹出」按钮；下方蓝框提示当前 U 盘存放位置。")
+    add_bullet(doc, "右侧栏（② 勾选要拷贝的数据文件夹）：", "直接展示当前账号下的文件夹，按最新修改时间倒序排列（当天最新采集目录排最上面），进入文件夹后 .cbf 衍射图按编号正序排列（00001.cbf → 10319.cbf）。为保证万帧目录秒开，单目录超过 300 项时默认预览前 300 项并支持一键展开全部。")
+    add_bullet(doc, "右下区（③ 拷贝与同步进度）：", "有任务时自动展示，实时推送进度、速度、剩余时间、精准报错诊断与安全弹出入口。")
 
     add_figure_slot(
         doc,
         fig_num=2,
         filename="fig2_workspace.png",
         caption="主工作台左右分栏界面",
-        guide="以普通用户（如 mxuser1）登录后截取整个主工作台，包含左侧移动硬盘卡片与右侧实验数据文件夹列表。",
+        guide="普通用户登录后截取整个主工作台。",
     )
 
     # ==================== 第 4 章 ====================
@@ -411,68 +404,51 @@ def build_manual() -> Path:
     add_heading_2(doc, "步骤 1：插入并选中您的移动硬盘")
     add_body(
         doc,
-        "将移动硬盘插入拷贝主机的 USB 3.0 / Type-C 接口（多组共用时请插在带独立供电的 USB Hub 上），等待 2~3 秒后点击左侧「刷新」按钮，确认您的硬盘出现并单击选中（蓝色边框表示已选中）。",
+        "将移动硬盘插入拷贝主机的外接 USB 3.2 接口，等待 2~3 秒点击左侧「刷新」，单击选中您的移动硬盘（蓝色边框表示已选中）。",
     )
     add_body(
         doc,
-        "当 2~3 组用户同时拷盘时，如果某块硬盘正在被其他用户的任务写入，您界面上该盘会自动置灰并标红显示「占用中」，无法点击，彻底避免误将您的数据拷进他人硬盘。",
+        "若某块硬盘正在被其他课题组拷贝或自动同步，您的界面上该盘会自动置灰标红显示「占用中」且禁止选择，彻底防止串盘。",
         bold_prefix="多组防串盘保护：",
     )
 
     add_heading_2(doc, "步骤 2（可选）：双击硬盘选择或新建目标文件夹")
     add_body(
         doc,
-        "如果您不手动指定目录，系统会默认在硬盘根目录下自动创建一个以「BL19U1_课题号_当天日期」命名的文件夹，避免将您硬盘根目录拷乱。",
+        "默认情况下，系统会在您的移动硬盘根目录自动创建「BL19U1_课题号_当天日期」文件夹存放数据。如需拷入指定目录，直接【双击左侧对应的移动硬盘卡片】，即可浏览已有目录、新建文件夹并点「就拷到这里」（也可点「恢复默认自动建目录」）。",
     )
-    add_body(
-        doc,
-        "如果您希望拷入硬盘中的指定文件夹，直接【双击左侧对应的移动硬盘卡片】，即可弹出硬盘目录窗口：",
-        bold_prefix="自定义目标位置：",
-    )
-    add_bullet(doc, "进入子目录：", "单击列表中的文件夹即可逐级进入，点「返回上一级」退回。")
-    add_bullet(doc, "新建文件夹：", "在顶部输入框键入新文件夹名（如 20261231_激酶A），点击「新建文件夹」即会自动创建并进入该目录。")
-    add_bullet(doc, "确认位置：", "点击右下角「就拷到这里」生效；如果想改回自动命名，点击左下角「恢复默认自动建目录」。")
 
     add_figure_slot(
         doc,
         fig_num=3,
         filename="fig3_usb_picker.png",
         caption="双击移动硬盘浏览目录与新建目标文件夹弹窗",
-        guide="双击左侧某块移动硬盘卡片打开弹窗（可先新建 1~2 个示例文件夹再截图，效果最直观）。",
+        guide="双击左侧硬盘卡片打开弹窗。",
     )
 
     add_heading_2(doc, "步骤 3：勾选文件夹并点击「增量拷贝到 U 盘」")
     add_body(
         doc,
-        "在右侧列表中勾选需要拷贝的文件夹（可勾选整个机时文件夹，也可点击文件夹进入勾选其中的 RAW_DATA、PROCESSED_DATA 等子目录），底部会实时汇总已选数量与总数据量。确认无误后点击蓝色主按钮「增量拷贝到 U 盘」。",
-    )
-    add_body(
-        doc,
-        "系统启动前会自动静默检查空间余量、可写性与 FAT32 限制：一切正常直接开始拷贝，仅在发现异常时弹窗提示。拷贝过程中下方实时刷新进度条、当前速度（MB/s）和预计剩余时间。",
-    )
-    add_body(
-        doc,
-        "该模式默认开启增量同步。若实验做到一半先拷了一次，之后新收了一批衍射图，只需保持目标位置不变，点击已完成任务上的「再次增量补齐」（或重新勾选再点拷贝），系统会自动跳过已经拷好的 .cbf 文件，只补拷新增文件。",
-        bold_prefix="增量补齐特性：",
+        "在右侧勾选要拷贝的文件夹，点击「增量拷贝到 U 盘」。后台会自动静默检查剩余空间、可写性与 FAT32 限制，正常则立即开始拷贝；该模式默认增量同步，实验做到一半先拷过一次后，点击已完成任务上的「再次增量补齐」会自动跳过已拷 .cbf，只补新增文件。",
     )
 
     add_figure_slot(
         doc,
         fig_num=4,
         filename="fig4_copy_progress.png",
-        caption="拷贝进度条与完成校验后的交付操作栏",
-        guide="勾选文件夹点击「增量拷贝到 U 盘」后，截取第 ③ 步拷贝进度与完成后的绿色提示栏（含「再次增量补齐」与「安全弹出 U 盘」按钮）。",
+        caption="增量拷贝完成与交付操作栏",
+        guide="展示已完成进度条、再次增量补齐与安全弹出按钮。",
     )
 
     add_heading_2(doc, "步骤 4：核对报告并点击「安全弹出 U 盘」")
     add_body(
         doc,
-        "拷贝完成后系统会自动比对源与目标的文件总数及总字节数，并在目标文件夹下生成一份交付清单文件 COPY_REPORT_<任务号>.txt（含文件数、总大小与校验结论）。",
+        "拷贝完成后自动校验文件总数与总字节数，并在目标目录生成随盘交付清单 COPY_REPORT_<任务号>.txt。拔盘前务必点击绿色「安全弹出 U 盘」，待界面弹出安全拔出提示后再拔下数据线。",
     )
     add_callout(
         doc,
         "严禁直接热拔移动硬盘！",
-        "拷贝完成后，务必点击绿色「安全弹出 U 盘」按钮（或左侧硬盘卡片上的「安全弹出」）。系统会在后台执行内核缓存落盘（sync）并卸载断电，看到顶部弹出绿色提示“现在可以拔出硬盘”后再拔下数据线，切勿直接热拔导致文件丢失或硬盘文件系统损坏！",
+        "几万个 .cbf 文件可能仍停留在系统写缓存中，直接热拔极易造成文件缺失或硬盘文件系统损坏，务必先点「安全弹出 U 盘」。",
         kind="warn",
     )
 
@@ -482,93 +458,90 @@ def build_manual() -> Path:
     add_heading_2(doc, "5.1 全自动「边采边拷（自动同步）」")
     add_body(
         doc,
-        "当您有一整晚或持续数小时的 Pilatus 6M 数据采集任务时，无需等到机时全部结束再干等拷贝，可直接开启全自动边采边拷：",
+        "长时间采数时，勾选整个实验父文件夹（同时包含原始图和后续生成的处理目录），点击「边采边拷（自动同步）」：",
     )
-    add_bullet(doc, "1. 开启同步：", "选中移动硬盘并勾选正在采数的目标文件夹，点击青色按钮「边采边拷（自动同步）」。")
-    add_bullet(doc, "2. 自动安全同步：", "后台每隔 30 秒自动扫描并增量同步新增的 .cbf 文件。为防止拷到探测器尚未写完的半截帧，系统会自动跳过最近 3 秒内刚修改的文件，待其落盘后在下一轮同步。")
-    add_bullet(doc, "3. 实时控制：", "在进度区可查看已同步轮次、累计文件数与最近同步时间；如需立刻同步，可点「立即同步一次」。")
-    add_bullet(doc, "4. 停止收尾与弹出：", "当界面显示绿色「当前已全部同步 · 等待新数据」且确认采集全部结束后，点击右上角「结束同步并校验」——系统会立即执行最后一轮无跳过全量补齐、完整性校验、写入 SYNC_REPORT_<编号>.txt 报告并解锁硬盘，随后点击「安全弹出 U 盘」即可带走数据。")
+    add_bullet(doc, "1. 自动每 30 秒增量同步：", "自动跳过最近 3 秒内刚修改的未写完 .cbf 帧，绝不拷到半截文件。")
+    add_bullet(doc, "2. 等待后台处理绝不误停：", "每轮拷齐后状态变为绿色「当前已全部同步 · 等待新数据」，并显示已同步文件数与源目录总数。即使 MXCuBE 采完后后台 fastdp / autoPROC / XDS 还在跑、半小时后才落盘，同步任务也会持续安静守候，处理结果一落盘 30 秒内自动补齐，绝不会自己提前结束。")
+    add_bullet(doc, "3. 结束收尾与安全拔盘：", "确认采数与后台处理全部完成后，点击右上角「结束同步并校验」，系统会执行最终全量补齐、完整性校验、生成 SYNC_REPORT_<编号>.txt 并解锁硬盘，随后点击「安全弹出 U 盘」。")
 
     add_figure_slot(
         doc,
         fig_num=5,
         filename="fig5_autosync.png",
-        caption="边采边拷（自动同步）实时运行状态",
-        guide="勾选文件夹后点击「边采边拷（自动同步）」，截取下方青色边框的实时监听卡片（含已同步轮次、「立即同步一次」和「停止并最终补齐」按钮）。",
+        caption="边采边拷（自动同步）运行状态卡片",
+        guide="截取边采边拷运行状态卡片。",
     )
 
-    add_heading_2(doc, "5.2 局域网其他电脑「下载到本机 (.tar)」")
+    add_heading_2(doc, "5.2 局域网电脑「下载到本机 (.tar)」")
     add_body(
         doc,
-        "如果您坐在局域网内的数据处理工作站或个人电脑前，希望直接把部分实验数据（如自动处理结果或几 GB 左右的原始数据）拉到当前电脑，无需往拷贝机插 U 盘：",
+        "在局域网其他电脑（如数据处理机、办公室电脑）打开网页，勾选文件夹点击「下载到本机 (.tar)」，无需插 U 盘即可将所选目录打包为无压缩 .tar 直接流式下载到当前电脑（后端 4 线程并行预读，不占服务器临时空间、不吃浏览器内存）。下载完成后可用 Windows 11 自带解压、7-Zip 或 Linux tar -xf 快速展开。",
     )
-    add_bullet(doc, "操作步骤：", "用局域网电脑浏览器登录 http://<拷贝机IP>:8000 → 勾选右侧要下载的文件夹 → 点击底部「下载到本机 (.tar)」，浏览器将直接开始高速下载。")
-    add_bullet(doc, "技术特点：", "后端采用无压缩流式 .tar 直传（不占服务器临时空间、不吃客户端内存），在千兆内网下可接近跑满 100 MB/s。下载完成后使用 Windows 11 自带解压 / 7-Zip / Linux tar -xf 命令即可快速展开。")
     add_body(
         doc,
-        "提示：数十 GB 以上超大规模数据仍建议直接插移动硬盘到拷贝机，最稳定且省去解压步骤。",
-        bold_prefix="适用建议：",
+        "若跨网段（如办公室 10.205 网段访问线站 10.30 网段）下载速度受限于办公网络带宽，大规模几十 GB 数据仍建议直接插移动硬盘到控制室拷贝机。",
+        bold_prefix="速度提示：",
     )
 
     # ==================== 第 6 章 ====================
     add_heading_1(doc, "6. 报错诊断与常见问题排查（FAQ）")
 
-    add_heading_2(doc, "6.1 拷贝中途报错与一键续拷")
-    add_body(
-        doc,
-        "若拷贝过程中出现异常，任务卡片会展示红色诊断框，明确列出：中文报错原因、精确的「出错文件夹」和「出错文件」。",
-    )
-    add_bullet(doc, "致命错误（自动中断）：", "如移动硬盘空间耗尽、USB 线松动掉盘、硬盘坏道 I/O 错误、硬盘意外变只读等，系统会立即停止写入以保护数据。")
-    add_bullet(doc, "非致命单文件错误（记录并继续）：", "如源 NFS 上个别文件无读取权限或临时文件消失，系统会将其记入报错清单并继续拷贝其余正常文件，结束后集中高亮列出。")
-    add_bullet(doc, "一键断点续拷：", "排除问题（如插紧 USB 线、清理空间或换盘）后，直接点击失败卡片右上角的「继续增量续拷」，前面已经拷好的 .cbf 不会重拷。")
+    add_heading_2(doc, "6.1 拷贝报错分级与一键断点续拷")
+    add_bullet(doc, "精准定位：", "出错时任务卡片红色诊断框会直接显示中文原因、精确的「出错文件夹」与「出错文件」。")
+    add_bullet(doc, "致命错误（立即中断）：", "硬盘空间已满、USB 掉盘/坏道（I/O 错误）、硬盘变只读、FAT32 超 4GB，系统立刻停止并保留已拷进度。")
+    add_bullet(doc, "非致命单文件错误（记录并继续）：", "个别源文件无权限或采数瞬间临时文件消失，系统记入清单并继续把其余文件拷完。")
+    add_bullet(doc, "一键续拷：", "排除异常后点击失败卡片右上角「继续增量续拷」，已拷好的 .cbf 自动跳过不重拷。")
 
     add_heading_2(doc, "6.2 常见问题速查表")
     add_styled_table(
         doc,
         headers=["现象 / 提示", "常见原因", "解决方法"],
         rows=[
-            ("插上硬盘刷新后看不到", "USB 供电不足或系统未自动挂载", "换插到带独立外接电源的 USB 3.0 Hub 接口，等 3 秒再点「刷新」"),
-            ("提示硬盘为只读无法写入", "NTFS 上次在 Windows 未安全弹出，或盘是 Mac APFS 格式", "NTFS 盘插回 Windows 执行一次“安全删除”；Mac 盘请换用 exFAT 硬盘"),
-            ("提示 FAT32 单文件超 4GB", "移动硬盘为老旧 FAT32 格式", "更换 exFAT 或 NTFS 格式的大容量移动硬盘"),
-            ("硬盘显示「占用中」点不了", "其他课题组正在往该盘拷贝或自动同步", "请核对卷标并选择您自己的移动硬盘，勿插拔他人硬盘"),
-            ("点「安全弹出」提示无法卸载", "该盘仍有正在拷贝或处于「边采边拷」状态的任务", "等待拷贝完成，或先点「结束同步并校验」后再安全弹出"),
-            ("登录后提示暂无数据目录", "账号尚未在 ISPyB 分配机时或尚未开始采数写盘", "联系线站值班老师核对 LLDAP 账号与 /ramdisk 目录归属"),
+            ("账号密码登录报错误", "填了邮箱而非 opid 用户名，或 LLDAP 密码不符", "账号填 opid+数字（如 opid3）；在 10.30.61.223:17170 核对或重置密码"),
+            ("插上硬盘刷新看不到", "USB 供电不足，或非 USB 总线设备", "换插到独立供电 USB 3.2 Hub 等 3 秒再点「刷新」"),
+            ("硬盘显示「占用中」点不了", "其他用户正在往该盘拷贝或边采边拷", "核对卷标选择您自己的移动硬盘，勿插拔他人硬盘"),
+            ("点「安全弹出」失败", "该盘仍有运行中的拷贝或边采边拷任务", "等待拷贝完成，或先点「结束同步并校验」后再弹出"),
+            ("Windows 拷盘速度偏慢", "Windows Defender 实时扫描几万个 .cbf 文件", "在 Windows 安全中心将 Z:\\ 与目标硬盘加入排除项"),
+            ("登录后提示暂无目录", "该 opid 在 /ramdisk 下尚未创建数据文件夹", "确认是否已开始采数建目录，或联系值班老师核对"),
         ],
-        col_widths_cm=[4.4, 5.2, 6.6],
+        col_widths_cm=[4.3, 5.1, 6.8],
     )
 
-    # ==================== 第 7 章（管理员附录） ====================
-    add_heading_1(doc, "7. 附录：线站管理员运维指南")
+    # ==================== 第 7 章（管理员与双平台运维附录） ====================
+    add_heading_1(doc, "7. 附录：线站管理员与双平台运维指南")
 
-    add_heading_2(doc, "7.1 全局 NFS 保护限速与审计日志")
+    add_heading_2(doc, "7.1 管理员限速与审计日志")
     add_body(
         doc,
-        "使用属于 lldap_admin 或 beamline_admins 组的管理员账号登录后，右上角会出现「管理设置」按钮，点击即可打开管理弹窗：",
+        "使用属于 lldap_admin / Manager / Localcontact 组的管理员账号登录后，可查看全部 /ramdisk 目录，且右上角显示「管理设置」按钮：可一键切换全局总带宽限速（60 / 100 / 200 MB/s，多组并发自动平分）并查看全员操作审计日志。",
     )
-    add_bullet(doc, "全局总带宽限速（自动平分）：", "提供三档快捷预设——「采数保护 60 MB/s」（默认，保障 Pilatus 6M 采数不掉帧）、「标准 100 MB/s」、「维护高速 200 MB/s」，也支持自定义输入。多组同时拷盘时系统自动按盘数平分总带宽。")
-    add_bullet(doc, "审计日志：", "实时记录用户登录、新建目录、拷贝/同步起止、局域网下载、安全弹出与报错明细，持久化存储于 SQLite 数据库中。")
 
     add_figure_slot(
         doc,
         fig_num=6,
         filename="fig6_admin_modal.png",
-        caption="管理员设置弹窗（全局 NFS 保护限速与审计日志）",
-        guide="以管理员账号（如 admin）登录，点击右上角「管理设置」按钮，截取限速档位与最近操作日志弹窗。",
+        caption="管理员设置弹窗（全局限速与审计日志，左侧同步展示防串盘占用锁效果）",
+        guide="管理员点击「管理设置」弹窗截图。",
     )
 
-    add_heading_2(doc, "7.2 拷贝机生产环境常用检查命令")
+    add_heading_2(doc, "7.2 Windows 拷贝机后台自启与常用运维命令（当前试运行）")
     add_styled_table(
         doc,
-        headers=["检查项", "Linux 拷贝工作站命令"],
+        headers=["运维操作", "在 D:\\bl19u1-DataTrans 下执行的 PowerShell 命令"],
         rows=[
-            ("确认 /ramdisk 为只读挂载", "findmnt /ramdisk   （OPTIONS 应包含 ro,noatime,nodiratime）"),
-            ("查看拷贝服务运行状态", "sudo systemctl status mx-datatrans"),
-            ("查看实时服务日志", "sudo journalctl -u mx-datatrans -f"),
-            ("测试 LLDAP 3890 端口连通", "nc -zv <LLDAP_HOST> 3890"),
-            ("查看外接 USB 盘及文件系统", "lsblk -o NAME,LABEL,FSTYPE,SIZE,MOUNTPOINT,RO"),
+            ("一键配置开机自启并后台启动", "powershell -ExecutionPolicy Bypass -File .\\deploy\\windows\\install_autostart.ps1"),
+            ("拉取最新代码并重启后台服务", "git pull; powershell -ExecutionPolicy Bypass -File .\\deploy\\windows\\restart_service.ps1"),
+            ("停止服务并取消开机自启", "powershell -ExecutionPolicy Bypass -File .\\deploy\\windows\\stop_and_uninstall.ps1"),
+            ("查看后台运行日志", "Get-Content .\\logs\\server.log -Tail 50 -Wait"),
+            ("放行局域网 8000 端口（管理员）", "New-NetFirewallRule -DisplayName \"MX-DataTrans-8000\" -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow"),
         ],
         col_widths_cm=[5.2, 11.0],
     )
+
+    add_heading_2(doc, "7.3 后续迁移至 Linux 拷贝机（Ubuntu 24.04 / Rocky 9）步骤")
+    add_bullet(doc, "1. 只读挂载 NFS：", "按 deploy/fstab.example 将 10.30.61.80:/ramdisk 以 ro,noatime,nodiratime 只读挂载至 /ramdisk（要求 Linux 内核 ≥ 5.15 以启用原生高速 ntfs3/exfat 驱动）。")
+    add_bullet(doc, "2. 复用配置：", "克隆仓库并复制 .env，只需将 DATA_ROOT=Z:\\ 改为 DATA_ROOT=/ramdisk，代码无需任何改动。")
+    add_bullet(doc, "3. 托管开机自启：", "部署 deploy/mx-datatrans.service（systemd），自动启用原生 rsync 与 udisksctl 安全断电。")
 
     OUTPUT_DOCX.parent.mkdir(parents=True, exist_ok=True)
     doc.save(str(OUTPUT_DOCX))
