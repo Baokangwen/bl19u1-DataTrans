@@ -1,0 +1,10 @@
+# 拷贝工作站 /etc/fstab 推荐配置（只读挂载 NFS，保护 Pilatus 6M 采数存储）
+#
+# 说明:
+#   ro              - 内核级只读挂载，绝对防止拷贝软件或操作失误删除线站数据
+#   noatime,nodiratime - 读取数万个 .cbf 文件时不更新访问时间，极大降低 NFS 服务器 IOPS 负载
+#   rsize/wsize=1M  - 提高顺序读取吞吐量
+#   hard,timeo=600  - 网络抖动时优雅重试，避免读取中途静默损坏
+#   _netdev         - 等待网络就绪后再挂载
+
+10.30.61.80:/ramdisk  /ramdisk  nfs  ro,noatime,nodiratime,rsize=1048576,wsize=1048576,hard,timeo=600,retrans=2,_netdev  0 0

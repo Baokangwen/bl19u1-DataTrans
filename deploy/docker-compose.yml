@@ -1,0 +1,24 @@
+version: "3.8"
+
+services:
+  mx-datatrans:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: mx_datatrans
+    restart: unless-stopped
+    # 生产拷贝机需识别宿主机自动挂载的 USB 移动硬盘，建议使用 host 网络或挂载 /run/media
+    network_mode: host
+    env_file:
+      - ../.env
+    volumes:
+      # 源数据强制只读挂载 (:ro)，与 /etc/fstab 的只读形成双保险
+      - /ramdisk:/ramdisk:ro
+      # 宿主机的 USB 自动挂载目录（使用 rslave 以感知运行期间新插入的硬盘挂载）
+      - /run/media:/run/media:rslave
+      - /media:/media:rslave
+      # 持久化审计数据库
+      - datatrans_audit:/app/data
+
+volumes:
+  datatrans_audit:

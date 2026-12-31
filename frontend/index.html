@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BL19U1 · 线站实验数据拷贝</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- 登录页（同步辐射科研分屏风格，100% 离线无外链） -->
+  <div id="login-view" class="login-wrapper">
+    <div class="login-bg-grid"></div>
+    <div class="login-glow login-glow-1"></div>
+    <div class="login-glow login-glow-2"></div>
+
+    <div class="login-stage">
+      <!-- 左侧：同步辐射衍射视觉展示区 -->
+      <section class="login-hero">
+        <div class="hero-top">
+          <div class="hero-beamline-pill">
+            <span class="pulse-dot"></span>
+            <span id="login-beamline-label">BL19U1 · SYNCHROTRON MX</span>
+          </div>
+        </div>
+
+        <div class="hero-visual">
+          <svg class="diffraction-svg" viewBox="0 0 360 360" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <defs>
+              <radialGradient id="beamGlow" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.55" />
+                <stop offset="45%" stop-color="#0284c7" stop-opacity="0.18" />
+                <stop offset="100%" stop-color="#0284c7" stop-opacity="0" />
+              </radialGradient>
+              <linearGradient id="ringStroke" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#7dd3fc" stop-opacity="0.65" />
+                <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.12" />
+              </linearGradient>
+            </defs>
+
+            <circle cx="180" cy="180" r="158" fill="url(#beamGlow)" />
+
+            <g stroke="rgba(148, 163, 184, 0.14)" stroke-width="1">
+              <line x1="180" y1="16" x2="180" y2="344" />
+              <line x1="16" y1="180" x2="344" y2="180" />
+              <line x1="65" y1="65" x2="295" y2="295" stroke-dasharray="3 6" />
+              <line x1="295" y1="65" x2="65" y2="295" stroke-dasharray="3 6" />
+            </g>
+
+            <circle class="diff-ring ring-outer" cx="180" cy="180" r="146" stroke="url(#ringStroke)" stroke-width="1.2" stroke-dasharray="6 6" />
+            <circle class="diff-ring ring-mid" cx="180" cy="180" r="106" stroke="rgba(125, 211, 252, 0.35)" stroke-width="1.2" />
+            <circle class="diff-ring ring-inner" cx="180" cy="180" r="64" stroke="rgba(56, 189, 248, 0.45)" stroke-width="1.2" stroke-dasharray="4 4" />
+
+            <text x="186" y="42" fill="rgba(186, 230, 253, 0.7)" font-size="10" font-family="monospace">1.4 Å</text>
+            <text x="186" y="82" fill="rgba(186, 230, 253, 0.65)" font-size="10" font-family="monospace">2.0 Å</text>
+            <text x="186" y="124" fill="rgba(186, 230, 253, 0.65)" font-size="10" font-family="monospace">3.5 Å</text>
+
+            <g class="bragg-spots" fill="#e0f2fe">
+              <circle cx="132" cy="116" r="2.8" opacity="0.95" />
+              <circle cx="228" cy="244" r="2.8" opacity="0.95" />
+              <circle cx="238" cy="126" r="2.4" opacity="0.85" />
+              <circle cx="122" cy="234" r="2.4" opacity="0.85" />
+              <circle cx="154" cy="84" r="2.0" opacity="0.75" />
+              <circle cx="206" cy="276" r="2.0" opacity="0.75" />
+              <circle cx="94" cy="158" r="2.6" opacity="0.9" />
+              <circle cx="266" cy="202" r="2.6" opacity="0.9" />
+              <circle cx="110" cy="196" r="2.1" opacity="0.7" />
+              <circle cx="250" cy="164" r="2.1" opacity="0.7" />
+              <circle cx="164" cy="138" r="3.1" fill="#7dd3fc" />
+              <circle cx="196" cy="222" r="3.1" fill="#7dd3fc" />
+              <circle cx="218" cy="156" r="2.9" fill="#38bdf8" />
+              <circle cx="142" cy="204" r="2.9" fill="#38bdf8" />
+              <circle cx="80" cy="124" r="1.7" opacity="0.55" />
+              <circle cx="280" cy="236" r="1.7" opacity="0.55" />
+              <circle cx="264" cy="96" r="1.8" opacity="0.6" />
+              <circle cx="96" cy="264" r="1.8" opacity="0.6" />
+            </g>
+
+            <polygon points="180,158 198,170 198,190 180,202 162,190 162,170" fill="rgba(14, 165, 233, 0.22)" stroke="#7dd3fc" stroke-width="1.5" />
+            <circle cx="180" cy="180" r="7" fill="#0f2942" stroke="#38bdf8" stroke-width="2" />
+            <circle cx="180" cy="180" r="2.5" fill="#e0f2fe" />
+          </svg>
+        </div>
+
+        <div class="hero-copy">
+          <h1>MX DataTrans</h1>
+          <p class="hero-subtitle">大分子晶体学线站 · 用户数据一键拷贝</p>
+          <div class="hero-features">
+            <div class="hero-feat">
+              <span class="feat-title">课题自动隔离</span>
+              <span class="feat-desc">登录后仅展示本人当前实验数据</span>
+            </div>
+            <div class="hero-feat">
+              <span class="feat-title">只读防误删</span>
+              <span class="feat-desc">后台限速拷贝，不影响线站采数</span>
+            </div>
+            <div class="hero-feat">
+              <span class="feat-title">插盘即拷</span>
+              <span class="feat-desc">自动校验完整性，一键安全弹出</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 右侧：登录表单 -->
+      <section class="login-card">
+        <div class="login-card-head">
+          <div class="login-kicker">USER WORKSTATION SIGN IN</div>
+          <h2>登录拷贝实验数据</h2>
+          <p class="subtitle">输入线站账号密码，直接查看并拷贝您的实验文件夹</p>
+        </div>
+
+        <form id="login-form" class="login-form">
+          <div class="form-group">
+            <label for="username">账号</label>
+            <div class="input-with-icon">
+              <svg class="input-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6">
+                <circle cx="10" cy="6.5" r="3.2" />
+                <path d="M3.8 16.5c1.1-2.8 3.4-4.2 6.2-4.2s5.1 1.4 6.2 4.2" stroke-linecap="round" />
+              </svg>
+              <input id="username" type="text" placeholder="请输入 LLDAP 账号" autocomplete="username" required />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="password">密码</label>
+            <div class="input-with-icon">
+              <svg class="input-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6">
+                <rect x="4.2" y="8.8" width="11.6" height="8" rx="2" />
+                <path d="M6.8 8.8V6.4a3.2 3.2 0 0 1 6.4 0v2.4" stroke-linecap="round" />
+              </svg>
+              <input id="password" type="password" placeholder="请输入密码" autocomplete="current-password" required />
+              <button type="button" class="toggle-pass-btn" id="toggle-pass-btn">显示</button>
+            </div>
+          </div>
+
+          <div id="login-error" class="alert alert-error hidden"></div>
+
+          <button type="submit" class="btn btn-login-submit btn-block" id="login-btn">
+            <span>登录</span>
+            <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M4 10h12M11 5l5 5-5 5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        </form>
+
+        <div id="mock-hint" class="mock-hint hidden">
+          <div class="mock-hint-title">演示模式快捷填充</div>
+          <div class="mock-quick-btns">
+            <button type="button" class="mock-pill" data-fill-user="mxuser1" data-fill-pass="mx123456">
+              <strong>mxuser1</strong> <span>普通用户</span>
+            </button>
+            <button type="button" class="mock-pill" data-fill-user="admin" data-fill-pass="Admin123456!">
+              <strong>admin</strong> <span>管理员</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="login-footer">
+          <span>LLDAP · dc=beamline,dc=local</span>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- 极简主界面：一目了然（选 U 盘 -> 勾文件夹 -> 点拷贝） -->
+  <div id="app-view" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand-badge" id="beamline-badge">BL19U1</div>
+        <span class="topbar-title">实验数据拷贝</span>
+      </div>
+      <div class="topbar-right">
+        <span class="user-name" id="user-display-name">--</span>
+        <button class="btn btn-topbar hidden" id="open-admin-btn">管理设置</button>
+        <button class="btn btn-topbar" id="logout-btn">退出登录</button>
+      </div>
+    </header>
+
+    <main class="simple-container">
+      <!-- 左栏：第一步 选择 U 盘 / 移动硬盘 -->
+      <aside class="left-col">
+        <section class="card disk-panel">
+          <div class="card-head">
+            <div class="card-title">
+              <span class="step-dot">1</span>
+              <span>移动硬盘 / U 盘</span>
+            </div>
+            <div class="head-actions">
+              <button class="btn btn-subtle btn-sm hidden" id="reconnect-mock-btn">重插模拟盘</button>
+              <button class="btn btn-subtle btn-sm" id="refresh-disks-btn">刷新</button>
+            </div>
+          </div>
+          <div id="disk-strip" class="disk-strip">
+            <div class="empty-tip">正在检测已插入的 U 盘...</div>
+          </div>
+          <div id="usb-target-bar" class="usb-target-bar hidden">
+            <div class="usb-target-info">
+              <span class="path-label">U 盘存放位置（双击硬盘可切换 / 新建目录）</span>
+              <code id="usb-target-display" class="path-text">--</code>
+            </div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- 右栏：第二步 勾选数据文件夹 + 第三步 拷贝进度 -->
+      <div class="right-col">
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">
+              <span class="step-dot">2</span>
+              <span>勾选要拷贝的数据文件夹</span>
+            </div>
+            <div class="head-actions">
+              <select id="allowed-root-select" class="root-select hidden"></select>
+              <button class="btn btn-subtle btn-sm" id="browse-up-btn" disabled>返回上一级</button>
+              <button class="btn btn-subtle btn-sm" id="browse-refresh-btn">刷新列表</button>
+            </div>
+          </div>
+
+          <div class="path-bar">
+            <span class="path-label">当前位置：</span>
+            <code id="current-browse-path" class="path-text">--</code>
+          </div>
+
+          <div id="file-list-wrap" class="file-list-wrap">
+            <div class="empty-tip">正在加载您的实验数据...</div>
+          </div>
+
+          <!-- 底部大操作条 -->
+          <div class="action-footer">
+            <div class="selected-info">
+              已选 <strong id="selected-count">0</strong> 项，共 <strong id="selected-size">0 B</strong>
+              <button type="button" class="link-btn hidden" id="clear-sel-btn">清空</button>
+            </div>
+            <div class="footer-btns">
+              <button class="btn btn-subtle btn-copy" id="direct-download-btn" disabled title="通过浏览器直接流式打包下载到当前电脑">
+                下载到本机 (.tar)
+              </button>
+              <button class="btn btn-sync btn-copy" id="start-autosync-btn" disabled title="每 30 秒自动增量同步新增数据，适合正在采数时边采边拷">
+                边采边拷（自动同步）
+              </button>
+              <button class="btn btn-primary btn-copy" id="start-copy-btn" disabled title="增量拷贝到所选 U 盘，已拷文件自动跳过">
+                增量拷贝到 U 盘
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 第三步：拷贝与同步进度（仅在有任务时显示） -->
+        <section class="card hidden" id="progress-card">
+          <div class="card-head">
+            <div class="card-title">
+              <span class="step-dot">3</span>
+              <span>拷贝与同步进度</span>
+            </div>
+          </div>
+          <div id="sync-list" class="task-list" style="margin-bottom:12px"></div>
+          <div id="task-list" class="task-list"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- 管理员精简设置弹窗（仅管理员可见，不干扰普通用户） -->
+  <div id="admin-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>管理员设置（NFS 限速与审计）</h3>
+        <button class="modal-close" id="close-admin-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="admin-section">
+          <div class="admin-label">全局总拷贝限速（多组同时拷盘时自动平分带宽，保护 /ramdisk NFS）</div>
+          <div class="preset-row">
+            <button class="btn btn-subtle btn-sm throttle-preset" data-mbps="60" data-profile="collecting_safe">采数保护 60 MB/s</button>
+            <button class="btn btn-subtle btn-sm throttle-preset" data-mbps="100" data-profile="standard">标准 100 MB/s</button>
+            <button class="btn btn-subtle btn-sm throttle-preset" data-mbps="200" data-profile="maintenance_fast">高速 200 MB/s</button>
+          </div>
+          <div class="custom-row">
+            <input type="number" id="custom-bwlimit" min="10" max="1000" value="60" />
+            <span>MB/s</span>
+            <button class="btn btn-primary btn-sm" id="apply-throttle-btn">保存限速</button>
+          </div>
+        </div>
+        <div class="admin-section">
+          <div class="admin-label">最近拷贝与操作日志</div>
+          <div id="audit-list" class="audit-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 移动硬盘文件夹浏览与新建弹窗 -->
+  <div id="usb-folder-modal" class="modal-backdrop hidden">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3 id="usb-picker-title">选择移动硬盘目标文件夹</h3>
+        <button class="modal-close" id="close-usb-picker-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="usb-picker-nav">
+          <button class="btn btn-subtle btn-sm" id="usb-up-btn" disabled>返回上一级</button>
+          <code id="usb-cur-path" class="path-text">/</code>
+        </div>
+
+        <div class="usb-mkdir-row">
+          <input id="usb-new-folder-input" type="text" placeholder="输入新文件夹名称（例如：20261231_蛋白A）" />
+          <button class="btn btn-primary btn-sm" id="usb-mkdir-btn">新建文件夹</button>
+        </div>
+
+        <div id="usb-folder-list" class="usb-folder-list">
+          <div class="empty-tip">正在读取移动硬盘目录...</div>
+        </div>
+      </div>
+      <div class="modal-footer modal-footer-between">
+        <button class="btn btn-subtle btn-sm" id="usb-reset-default-btn">恢复默认自动建目录</button>
+        <div class="head-actions">
+          <button class="btn btn-subtle" id="cancel-usb-picker-btn">取消</button>
+          <button class="btn btn-primary" id="confirm-usb-folder-btn">就拷到这里</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 异常拦截提示弹窗（仅当空间不足/只读/FAT32超限时弹出） -->
+  <div id="error-modal" class="modal-backdrop hidden">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3>无法开始拷贝</h3>
+        <button class="modal-close" id="close-error-btn">&times;</button>
+      </div>
+      <div id="error-modal-body" class="modal-body"></div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" id="ok-error-btn">我知道了</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

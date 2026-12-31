@@ -1,0 +1,295 @@
+from __future__ import annotations
+
+import os
+import secrets
+import tarfile
+import threading
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Dict, Iterator, List, Optional, Tuple
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
+
+from backend.adapters.ispyb_client import calc_dir_stats
+from backend.api.deps import AppContainer, get_container, get_current_user
+from backend.models.schemas import (
+    BeamlineSession,
+    DataCollectionItem,
+    DirectoryBrowseResponse,
+    DownloadTicketRequest,
+    DownloadTicketResponse,
+    FileNode,
+    UserInfo,
+)
+from backend.services.path_guard import PathAccessError, ensure_path_allowed, scan_sources_metadata
+
+router = APIRouter(prefix="/api/data", tags=["data"])
+
+# 短期一次性下载票据存储（让浏览器通过原生下载流直接落盘，不占前端内存）
+_TICKET_LOCK = threading.Lock()
+_DOWNLOAD_TICKETS: Dict[str, Tuple[str, List[Path], str, datetime]] = {}
+
+
+def _cleanup_expired_tickets() -> None:
+    now = datetime.now()
+    expired = [k for k, v in _DOWNLOAD_TICKETS.items() if now > v[3]]
+    for k in expired:
+        _DOWNLOAD_TICKETS.pop(k, None)
+
+
+def _iter_tar_stream(source_paths: List[Path], get_bwlimit_mbps) -> Iterator[bytes]:
+    """
+    零临时文件、零压缩的 PAX TAR 流式生成器：
+    - 适合 Pilatus .cbf（已自带压缩），几乎不耗 CPU
+    - 边读 NFS 边输出给浏览器，内存占用恒定 < 2MB
+    - 实时遵循全局 NFS 保护限速
+    """
+    chunk_size = 512 * 1024  # 512 KB 顺序块
+    start_ts = time.monotonic()
+    bytes_sent = 0
+
+    def emit_tar_file(abs_file: Path, arcname: str) -> Iterator[bytes]:
+        nonlocal bytes_sent
+        try:
+            st = abs_file.stat()
+        except OSError:
+            return
+        ti = tarfile.TarInfo(name=arcname)
+        ti.size = st.st_size
+        ti.mtime = int(st.st_mtime)
+        ti.mode = 0o644
+        header_bytes = ti.tobuf(format=tarfile.PAX_FORMAT, encoding="utf-8", errors="surrogateescape")
+        yield header_bytes
+        bytes_sent += len(header_bytes)
+
+        written = 0
+        with open(abs_file, "rb") as fin:
+            while written < st.st_size:
+                to_read = min(chunk_size, st.st_size - written)
+                buf = fin.read(to_read)
+                if not buf:
+                    break
+                written += len(buf)
+                yield buf
+                bytes_sent += len(buf)
+
+                # NFS 带宽保护限速
+                bw_bps = max(10, get_bwlimit_mbps()) * 1024 * 1024
+                elapsed = time.monotonic() - start_ts
+                expected = bytes_sent / bw_bps
+                if expected > elapsed:
+                    time.sleep(min(0.15, expected - elapsed))
+
+        # 若源文件在写入期间变短，补齐剩余零字节保持 TAR 结构合法
+        if written < st.st_size:
+            yield b"\x00" * (st.st_size - written)
+
+        # TAR 数据块 512 字节对齐填充
+        rem = st.st_size % 512
+        if rem:
+            yield b"\x00" * (512 - rem)
+
+    # 避免同名冲突的顶层命名
+    used_top_names: Dict[str, int] = {}
+    for src in source_paths:
+        if not src.exists():
+            continue
+        base_name = src.name
+        cnt = used_top_names.get(base_name, 0)
+        used_top_names[base_name] = cnt + 1
+        top_name = base_name if cnt == 0 else f"{base_name}_{cnt}"
+
+        if src.is_file():
+            yield from emit_tar_file(src, top_name)
+        else:
+            for root, _, files in os.walk(src):
+                rel_dir = Path(root).relative_to(src)
+                for fname in sorted(files):
+                    fpath = Path(root) / fname
+                    rel_arc = (Path(top_name) / rel_dir / fname).as_posix()
+                    yield from emit_tar_file(fpath, rel_arc)
+
+    # TAR 结束标记：两个 512 字节全零块
+    yield b"\x00" * 1024
+
+
+@router.get("/sessions", response_model=List[BeamlineSession])
+def list_sessions(
+    user: UserInfo = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+) -> List[BeamlineSession]:
+    return container.ispyb_adapter.get_sessions_for_user(user)
+
+
+@router.get("/sessions/{session_id}/collections", response_model=List[DataCollectionItem])
+def list_collections(
+    session_id: int,
+    user: UserInfo = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+) -> List[DataCollectionItem]:
+    return container.ispyb_adapter.get_collections_for_session(user, session_id)
+
+
+@router.get("/browse", response_model=DirectoryBrowseResponse)
+def browse_directory(
+    path: Optional[str] = Query(default=None, description="待浏览目录，留空则返回首个授权根目录"),
+    user: UserInfo = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+) -> DirectoryBrowseResponse:
+    allowed_roots = container.ispyb_adapter.get_allowed_roots_for_user(user)
+    if not allowed_roots:
+        return DirectoryBrowseResponse(current_path="", parent_path=None, allowed_roots=[], entries=[])
+
+    target_str = path.strip() if path else allowed_roots[0]
+    try:
+        target = ensure_path_allowed(target_str, allowed_roots)
+    except PathAccessError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    if not target.exists() or not target.is_dir():
+        raise HTTPException(status_code=404, detail=f"目录不存在: {target}")
+
+    # 计算合法的上一级目录（不得跳出白名单根）
+    parent_path: Optional[str] = None
+    try:
+        ensure_path_allowed(str(target.parent), allowed_roots)
+        if target.parent != target:
+            parent_path = str(target.parent)
+    except PathAccessError:
+        parent_path = None
+
+    entries: List[FileNode] = []
+    for child in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+        try:
+            st = child.stat()
+            mtime = datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+        except OSError:
+            continue
+
+        if child.is_dir():
+            sz, cnt = calc_dir_stats(child)
+            cat = _classify_dir_name(child.name)
+            entries.append(
+                FileNode(
+                    name=child.name,
+                    path=str(child.resolve()),
+                    is_dir=True,
+                    size_bytes=sz,
+                    file_count=cnt,
+                    modified_at=mtime,
+                    category=cat,
+                )
+            )
+        else:
+            cat = "raw" if child.suffix.lower() in (".cbf", ".h5", ".img") else "other"
+            entries.append(
+                FileNode(
+                    name=child.name,
+                    path=str(child.resolve()),
+                    is_dir=False,
+                    size_bytes=st.st_size,
+                    file_count=1,
+                    modified_at=mtime,
+                    category=cat,
+                )
+            )
+
+    return DirectoryBrowseResponse(
+        current_path=str(target),
+        parent_path=parent_path,
+        allowed_roots=allowed_roots,
+        entries=entries,
+    )
+
+
+def _classify_dir_name(name: str) -> str:
+    low = name.lower()
+    if "raw" in low:
+        return "raw"
+    if any(k in low for k in ("proc", "autoproc", "xia2", "dials", "xds")):
+        return "processed"
+    return "other"
+
+
+@router.post("/download-ticket", response_model=DownloadTicketResponse)
+def create_download_ticket(
+    payload: DownloadTicketRequest,
+    user: UserInfo = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+) -> DownloadTicketResponse:
+    """校验权限并签发一次性流式 .tar 下载票据（5 分钟内有效）。"""
+    allowed_roots = container.ispyb_adapter.get_allowed_roots_for_user(user)
+    validated_paths: List[Path] = []
+    for raw_p in payload.source_paths:
+        try:
+            p = ensure_path_allowed(raw_p, allowed_roots)
+        except PathAccessError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        if not p.exists():
+            raise HTTPException(status_code=404, detail=f"源路径不存在: {raw_p}")
+        validated_paths.append(p)
+
+    total_bytes, total_files, _, _ = scan_sources_metadata(validated_paths)
+    if total_files == 0:
+        raise HTTPException(status_code=400, detail="所选目录中没有任何可下载的文件。")
+
+    date_tag = datetime.now().strftime("%Y%m%d_%H%M%S")
+    if len(validated_paths) == 1:
+        filename = f"{validated_paths[0].name}_{date_tag}.tar"
+    else:
+        proposal = (user.proposals[0] if user.proposals else user.username)
+        filename = f"{container.settings.beamline_name}_{proposal}_{date_tag}.tar"
+
+    ticket = secrets.token_urlsafe(24)
+    expires = datetime.now() + timedelta(minutes=5)
+    with _TICKET_LOCK:
+        _cleanup_expired_tickets()
+        _DOWNLOAD_TICKETS[ticket] = (user.username, validated_paths, filename, expires)
+
+    container.audit_db.log_event(
+        user.username,
+        "lan_download_start",
+        {
+            "filename": filename,
+            "total_files": total_files,
+            "total_bytes": total_bytes,
+            "source_paths": [str(p) for p in validated_paths],
+        },
+    )
+
+    return DownloadTicketResponse(
+        ticket=ticket,
+        filename=filename,
+        total_bytes=total_bytes,
+        total_files=total_files,
+        download_url=f"/api/data/download/{ticket}",
+    )
+
+
+@router.get("/download/{ticket}")
+def stream_download_tar(
+    ticket: str,
+    container: AppContainer = Depends(get_container),
+) -> StreamingResponse:
+    """按一次性票据流式返回无压缩 .tar 文件，供局域网浏览器直接落盘保存。"""
+    with _TICKET_LOCK:
+        _cleanup_expired_tickets()
+        entry = _DOWNLOAD_TICKETS.pop(ticket, None)
+
+    if not entry:
+        raise HTTPException(status_code=404, detail="下载链接已失效或已使用，请重新点击下载。")
+
+    _, validated_paths, filename, _ = entry
+    encoded_name = quote(filename)
+    headers = {
+        "Content-Disposition": f"attachment; filename=\"data.tar\"; filename*=UTF-8''{encoded_name}",
+        "Cache-Control": "no-store",
+    }
+    return StreamingResponse(
+        _iter_tar_stream(validated_paths, container.task_manager.get_effective_bwlimit_mbps),
+        media_type="application/x-tar",
+        headers=headers,
+    )

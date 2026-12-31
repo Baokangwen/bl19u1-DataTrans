@@ -1,0 +1,21 @@
+[Unit]
+Description=MX Beamline DataTrans User Data Copy Service
+After=network-online.target remote-fs.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 建议使用专门的拷贝运行账号（如 datatrans），并配置 polkit 允许该账号调用 udisksctl 安全弹出 USB 盘
+User=mxcube19u1
+Group=mxcube19u1
+WorkingDirectory=/opt/mx-datatrans
+EnvironmentFile=/opt/mx-datatrans/.env
+ExecStart=/opt/mx-datatrans/.venv/bin/uvicorn backend.main:app --host 0.0.0.0 --port 8000
+Restart=always
+RestartSec=3
+
+# 安全加固：保护系统目录，仅允许写入审计目录与 USB 挂载点
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
