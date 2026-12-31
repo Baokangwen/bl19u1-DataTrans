@@ -162,12 +162,19 @@ def browse_directory(
         parent_path = None
 
     entries: List[FileNode] = []
-    for child in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+    # 文件夹优先，且按最新修改时间倒序排列（当天新采集的日期目录永远排在最前面）
+    children_with_stat = []
+    for child in target.iterdir():
         try:
             st = child.stat()
-            mtime = datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+            children_with_stat.append((child, st))
         except OSError:
             continue
+
+    children_with_stat.sort(key=lambda item: (not item[0].is_dir(), -item[1].st_mtime, item[0].name.lower()))
+
+    for child, st in children_with_stat:
+        mtime = datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
 
         if child.is_dir():
             sz, cnt = calc_dir_stats(child)

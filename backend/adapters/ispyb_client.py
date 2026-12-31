@@ -92,7 +92,12 @@ class ISPyBAdapter:
         return []
 
     def get_allowed_roots_for_user(self, user: UserInfo) -> List[str]:
-        """汇总当前用户合法可访问的所有存储根目录（ISPyB 发现目录 + 模板兜底目录）。"""
+        """
+        汇总当前用户合法可访问的存储根目录：
+        - 管理员：开放整个 /ramdisk 便于线站协助排查
+        - 普通用户：严格锁定到本人 opid 专属目录（优先 /ramdisk/visitor/<username>，兼容 /ramdisk/<username>），
+          防止因 MXCuBE 历史上误填他人路径导致跨 opid 越权，也不受 ISPyB 临时波动影响。
+        """
         roots: List[str] = []
         if user.role == UserRole.ADMIN:
             root = str(self.settings.effective_data_root)
@@ -100,15 +105,7 @@ class ISPyBAdapter:
                 roots.append(root)
             return roots
 
-        # 1. 从 ISPyB 会话中提取真实目录（解决 MXCuBE 自由设路径问题）
-        sessions = self.get_sessions_for_user(user)
-        for sess in sessions:
-            for d in sess.root_directories:
-                mapped = self.map_storage_path(d)
-                if Path(mapped).exists():
-                    roots.append(str(Path(mapped).resolve()))
-
-        # 2. 按模板补充兜底目录（覆盖未入库的手工脚本/笔记目录）
+        # 1. 优先按用户名直达本人专属目录（如 /ramdisk/visitor/opid501620 与 /ramdisk/opid501620）
         proposals = user.proposals or [user.username]
         for tpl in self.settings.fallback_templates_list:
             for proposal in proposals:
@@ -117,14 +114,26 @@ class ISPyBAdapter:
                 if Path(mapped).exists():
                     roots.append(str(Path(mapped).resolve()))
 
-        # 去重且去掉被父目录包含的子目录
-        unique_paths = sorted(set(roots), key=len)
+        # 2. 若本地/Mock 模式下仅有 ISPyB 返回目录，且目录名属于当前用户自身课题，则补充进来
+        if not roots:
+            allowed_tokens = {user.username.lower()} | {p.lower() for p in proposals}
+            for sess in self.get_sessions_for_user(user):
+                for d in sess.root_directories:
+                    mapped = self.map_storage_path(d)
+                    parts_low = {part.lower() for part in Path(mapped).parts}
+                    if Path(mapped).exists() and (parts_low & allowed_tokens):
+                        roots.append(str(Path(mapped).resolve()))
+
+        # 去重且去掉被父目录包含的子目录（保留顺序：/ramdisk/visitor/<opid> 优先）
+        unique_paths = list(dict.fromkeys(roots))
         pruned: List[str] = []
-        for p in unique_paths:
+        for p in sorted(unique_paths, key=len):
             p_path = Path(p)
             if any(p_path == Path(parent) or Path(parent) in p_path.parents for parent in pruned):
                 continue
             pruned.append(p)
+        # 确保含 /visitor/ 的标准目录排在最前，登录后默认直接打开它
+        pruned.sort(key=lambda p: (0 if "visitor" in p.lower() else 1, len(p)))
         return pruned
 
     # ------------------------------------------------------------------
