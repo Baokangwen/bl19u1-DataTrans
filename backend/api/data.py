@@ -171,7 +171,14 @@ def browse_directory(
         except OSError:
             continue
 
-    children_with_stat.sort(key=lambda item: (not item[0].is_dir(), -item[1].st_mtime, item[0].name.lower()))
+    # 文件夹优先且按最新修改时间倒序（当天实验目录置顶）；文件按文件名正序排列（00001.cbf -> 10319.cbf）
+    children_with_stat.sort(
+        key=lambda item: (
+            0 if item[0].is_dir() else 1,
+            -item[1].st_mtime if item[0].is_dir() else 0,
+            item[0].name.lower(),
+        )
+    )
 
     for child, st in children_with_stat:
         mtime = datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
