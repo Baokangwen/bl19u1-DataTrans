@@ -67,7 +67,12 @@ def create_app(custom_settings: Optional[Settings] = None) -> FastAPI:
 
     @app.get("/api/health")
     def health() -> dict:
-        return {"status": "ok", "beamline": cfg.beamline_name, "mode": cfg.app_mode}
+        return {
+            "status": "ok",
+            "beamline": cfg.beamline_name,
+            "mode": cfg.app_mode,
+            "auth_mode": "lldap" if cfg.use_real_lldap else "mock",
+        }
 
     # 托管零 CDN 依赖的内网静态前端
     frontend_dir = Path(__file__).resolve().parent.parent / "frontend"

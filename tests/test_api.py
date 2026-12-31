@@ -14,6 +14,7 @@ from backend.main import create_app
 def client(tmp_path: Path):
     cfg = Settings(
         app_mode="mock",
+        auth_mode="mock",
         ispyb_mode="mock",
         beamline_name="BL19U1",
         audit_db_path=str(tmp_path / "audit.db"),

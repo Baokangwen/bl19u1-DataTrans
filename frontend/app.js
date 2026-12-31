@@ -79,8 +79,10 @@
       state.appMode = health.mode || "mock";
       state.beamlineName = health.beamline || "BL19U1";
       $("login-beamline-label").textContent = `${state.beamlineName} · SYNCHROTRON MX`;
-      if (state.appMode === "mock") {
+      if (health.auth_mode === "mock") {
         $("mock-hint").classList.remove("hidden");
+      } else {
+        $("mock-hint").classList.add("hidden");
       }
     } catch (_) {}
 

@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     lldap_groups_ou: str = "ou=groups,dc=beamline,dc=local"
     lldap_bind_dn: str = ""
     lldap_bind_password: str = ""
-    lldap_admin_groups: str = "lldap_admin,beamline_admins"
+    lldap_admin_groups: str = "lldap_admin,manager,localcontact,beamline_admins"
 
     # ISPyB 配置
     ispyb_mode: str = "mock"  # mock | mysql | api

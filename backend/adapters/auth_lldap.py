@@ -72,7 +72,7 @@ class LLDAPAuthAdapter:
 
     def _authenticate_lldap(self, username: str, password: str) -> Optional[UserInfo]:
         try:
-            from ldap3 import ALL, BASE, Connection, Server
+            from ldap3 import BASE, NONE, Connection, Server
             from ldap3.utils.dn import escape_rdn
         except ImportError as exc:
             raise RuntimeError("对接真实 LLDAP 需要安装 ldap3 依赖: pip install ldap3") from exc
@@ -80,17 +80,25 @@ class LLDAPAuthAdapter:
         safe_uid = escape_rdn(username)
         user_dn = f"uid={safe_uid},{self.settings.lldap_people_ou}"
 
+        # LLDAP 返回 memberOf 等扩展属性时，需设 get_info=NONE + check_names=False 避免 ldap3 客户端 schema 误拦
         server = Server(
             self.settings.lldap_host,
             port=self.settings.lldap_port,
             use_ssl=self.settings.lldap_use_ssl,
-            get_info=ALL,
+            get_info=NONE,
             connect_timeout=5,
         )
 
         # 1. 直接以用户 DN 执行 LDAP Simple Bind 验证密码
         try:
-            conn = Connection(server, user=user_dn, password=password, auto_bind=True, receive_timeout=5)
+            conn = Connection(
+                server,
+                user=user_dn,
+                password=password,
+                auto_bind=True,
+                check_names=False,
+                receive_timeout=5,
+            )
         except Exception as exc:
             logger.warning("LLDAP bind failed for %s (%s:%s): %s", user_dn, self.settings.lldap_host, self.settings.lldap_port, exc)
             return None
@@ -100,18 +108,16 @@ class LLDAPAuthAdapter:
         groups: List[str] = []
 
         try:
-            # 2. 先直接读取用户自身 DN 属性（LLDAP 允许普通用户读取自己的 displayName/mail/memberOf，无需额外服务账号）
+            # 2. 直接读取用户自身 DN 属性（LLDAP 标准字段：cn, mail, memberOf, uid）
             conn.search(
                 search_base=user_dn,
                 search_filter="(objectClass=*)",
                 search_scope=BASE,
-                attributes=["cn", "displayName", "mail", "memberOf"],
+                attributes=["cn", "mail", "memberOf", "uid"],
             )
             if conn.entries:
                 entry = conn.entries[0]
-                if "displayName" in entry and entry.displayName.value:
-                    display_name = str(entry.displayName.value)
-                elif "cn" in entry and entry.cn.value:
+                if "cn" in entry and entry.cn.value:
                     display_name = str(entry.cn.value)
                 if "mail" in entry and entry.mail.value:
                     email = str(entry.mail.value)
@@ -129,11 +135,12 @@ class LLDAPAuthAdapter:
                         user=self.settings.lldap_bind_dn,
                         password=self.settings.lldap_bind_password,
                         auto_bind=True,
+                        check_names=False,
                         receive_timeout=5,
                     )
                     svc.search(
                         search_base=self.settings.lldap_groups_ou,
-                        search_filter=f"(member={user_dn})",
+                        search_filter=f"(|(member={user_dn})(uniqueMember={user_dn}))",
                         attributes=["cn"],
                     )
                     for entry in svc.entries:
@@ -176,10 +183,24 @@ class LLDAPAuthAdapter:
 
     @staticmethod
     def _extract_proposals(username: str, groups: List[str]) -> List[str]:
-        """从用户组或用户名推断候选课题号（例如 mx202601 / p202601）。"""
+        """从用户组或用户名推断候选课题号（过滤通用角色组名，保留课题号与用户名）。"""
+        role_groups = {
+            "lldap_admin",
+            "lldap_strict_readonly",
+            "lldap_password_manager",
+            "lldap_user",
+            "beamline_admins",
+            "beamline_users",
+            "beamline",
+            "user",
+            "manager",
+            "localcontact",
+            "industrial",
+            "ssrf",
+            "webservice",
+        }
         candidates = [username]
         for grp in groups:
-            low = grp.lower()
-            if low not in {"lldap_admin", "lldap_strict_readonly", "lldap_password_manager", "beamline_admins", "beamline_users"}:
+            if grp.lower() not in role_groups:
                 candidates.append(grp)
         return list(dict.fromkeys(candidates))
