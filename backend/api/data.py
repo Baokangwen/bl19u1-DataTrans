@@ -5,6 +5,8 @@ import secrets
 import tarfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Tuple
@@ -42,75 +44,106 @@ def _cleanup_expired_tickets() -> None:
 
 def _iter_tar_stream(source_paths: List[Path], get_bwlimit_mbps) -> Iterator[bytes]:
     """
-    零临时文件、零压缩的 PAX TAR 流式生成器：
-    - 适合 Pilatus .cbf（已自带压缩），几乎不耗 CPU
-    - 边读 NFS 边输出给浏览器，内存占用恒定 < 2MB
-    - 实时遵循全局 NFS 保护限速
+    高性能零临时文件 PAX TAR 流式生成器：
+    - 使用 4 线程并行预读队列从 SMB/NFS 提前读取下几帧 .cbf（重叠网络读与 HTTP 发，显著提升 Windows Z: 盘速度）
+    - 4MB 大块顺序读取，单文件 <= 16MB 一次性读入内存，大文件流式分块，内存占用始终受控
+    - 仅在累计超速 >= 50ms 时才限速休眠，避免 Windows 15.6ms 定时器粒度拖慢吞吐
     """
-    chunk_size = 512 * 1024  # 512 KB 顺序块
+    large_file_threshold = 16 * 1024 * 1024  # 16 MB 以下（涵盖全部 Pilatus 6M .cbf）整帧并行预读
+    chunk_size = 4 * 1024 * 1024  # 4 MB 大块读取
+    prefetch_workers = 4
+    prefetch_window = 6
     start_ts = time.monotonic()
     bytes_sent = 0
 
-    def emit_tar_file(abs_file: Path, arcname: str) -> Iterator[bytes]:
-        nonlocal bytes_sent
+    def maybe_throttle() -> None:
+        bw_bps = max(10, get_bwlimit_mbps()) * 1024 * 1024
+        elapsed = time.monotonic() - start_ts
+        expected = bytes_sent / bw_bps
+        if expected - elapsed >= 0.05:
+            time.sleep(min(0.2, expected - elapsed))
+
+    def collect_entries() -> Iterator[Tuple[Path, str]]:
+        used_top_names: Dict[str, int] = {}
+        for src in source_paths:
+            if not src.exists():
+                continue
+            base_name = src.name
+            cnt = used_top_names.get(base_name, 0)
+            used_top_names[base_name] = cnt + 1
+            top_name = base_name if cnt == 0 else f"{base_name}_{cnt}"
+
+            if src.is_file():
+                yield src, top_name
+            else:
+                for root, _, files in os.walk(src):
+                    rel_dir = Path(root).relative_to(src)
+                    for fname in sorted(files):
+                        fpath = Path(root) / fname
+                        rel_arc = (Path(top_name) / rel_dir / fname).as_posix()
+                        yield fpath, rel_arc
+
+    def prefetch_one(abs_file: Path, arcname: str) -> Optional[Tuple[Path, str, int, int, Optional[bytes]]]:
         try:
             st = abs_file.stat()
+            if st.st_size <= large_file_threshold:
+                data = abs_file.read_bytes()
+                return abs_file, arcname, len(data), int(st.st_mtime), data
+            return abs_file, arcname, st.st_size, int(st.st_mtime), None
         except OSError:
-            return
+            return None
+
+    def emit_prefetched(item: Tuple[Path, str, int, int, Optional[bytes]]) -> Iterator[bytes]:
+        nonlocal bytes_sent
+        abs_file, arcname, size_b, mtime_i, data = item
         ti = tarfile.TarInfo(name=arcname)
-        ti.size = st.st_size
-        ti.mtime = int(st.st_mtime)
+        ti.size = size_b
+        ti.mtime = mtime_i
         ti.mode = 0o644
         header_bytes = ti.tobuf(format=tarfile.PAX_FORMAT, encoding="utf-8", errors="surrogateescape")
         yield header_bytes
         bytes_sent += len(header_bytes)
 
-        written = 0
-        with open(abs_file, "rb") as fin:
-            while written < st.st_size:
-                to_read = min(chunk_size, st.st_size - written)
-                buf = fin.read(to_read)
-                if not buf:
-                    break
-                written += len(buf)
-                yield buf
-                bytes_sent += len(buf)
+        if data is not None:
+            if data:
+                yield data
+                bytes_sent += len(data)
+            maybe_throttle()
+        else:
+            written = 0
+            with open(abs_file, "rb") as fin:
+                while written < size_b:
+                    buf = fin.read(min(chunk_size, size_b - written))
+                    if not buf:
+                        break
+                    written += len(buf)
+                    yield buf
+                    bytes_sent += len(buf)
+                    maybe_throttle()
+            if written < size_b:
+                yield b"\x00" * (size_b - written)
 
-                # NFS 带宽保护限速
-                bw_bps = max(10, get_bwlimit_mbps()) * 1024 * 1024
-                elapsed = time.monotonic() - start_ts
-                expected = bytes_sent / bw_bps
-                if expected > elapsed:
-                    time.sleep(min(0.15, expected - elapsed))
-
-        # 若源文件在写入期间变短，补齐剩余零字节保持 TAR 结构合法
-        if written < st.st_size:
-            yield b"\x00" * (st.st_size - written)
-
-        # TAR 数据块 512 字节对齐填充
-        rem = st.st_size % 512
+        rem = size_b % 512
         if rem:
             yield b"\x00" * (512 - rem)
 
-    # 避免同名冲突的顶层命名
-    used_top_names: Dict[str, int] = {}
-    for src in source_paths:
-        if not src.exists():
-            continue
-        base_name = src.name
-        cnt = used_top_names.get(base_name, 0)
-        used_top_names[base_name] = cnt + 1
-        top_name = base_name if cnt == 0 else f"{base_name}_{cnt}"
+    entry_iter = collect_entries()
+    with ThreadPoolExecutor(max_workers=prefetch_workers, thread_name_prefix="tar-prefetch") as pool:
+        queue = deque()
+        for _ in range(prefetch_window):
+            nxt = next(entry_iter, None)
+            if nxt is None:
+                break
+            queue.append(pool.submit(prefetch_one, nxt[0], nxt[1]))
 
-        if src.is_file():
-            yield from emit_tar_file(src, top_name)
-        else:
-            for root, _, files in os.walk(src):
-                rel_dir = Path(root).relative_to(src)
-                for fname in sorted(files):
-                    fpath = Path(root) / fname
-                    rel_arc = (Path(top_name) / rel_dir / fname).as_posix()
-                    yield from emit_tar_file(fpath, rel_arc)
+        while queue:
+            fut = queue.popleft()
+            nxt = next(entry_iter, None)
+            if nxt is not None:
+                queue.append(pool.submit(prefetch_one, nxt[0], nxt[1]))
+            res = fut.result()
+            if res is not None:
+                yield from emit_prefetched(res)
 
     # TAR 结束标记：两个 512 字节全零块
     yield b"\x00" * 1024

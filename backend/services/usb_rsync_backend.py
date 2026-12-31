@@ -661,7 +661,7 @@ class UsbRsyncBackend(TransferBackend):
         start_ts = time.monotonic()
         last_report_ts = 0.0
         bw_limit_bytes_per_sec = max(1, task.bwlimit_mbps) * 1024 * 1024
-        chunk_size = 512 * 1024  # 512 KB 顺序块写入
+        chunk_size = 4 * 1024 * 1024  # 4 MB 大块顺序读写，减少 Windows SMB/USB 往返次数
 
         for src_f, dst_f, fsize in file_pairs:
             if is_cancelled():
@@ -709,10 +709,10 @@ class UsbRsyncBackend(TransferBackend):
                             copied_bytes += n
                             bytes_written_actual += n
 
-                            # 令牌桶式限速（保护 NFS）
+                            # 令牌桶式限速（仅超速 >= 50ms 时休眠，避免 Windows 15.6ms 定时粒度拖慢）
                             elapsed = time.monotonic() - start_ts
                             expected_elapsed = bytes_written_actual / bw_limit_bytes_per_sec
-                            if expected_elapsed > elapsed:
+                            if expected_elapsed - elapsed >= 0.05:
                                 time.sleep(min(0.2, expected_elapsed - elapsed))
                     shutil.copystat(src_f, dst_f, follow_symlinks=True)
                 except OSError as exc:
