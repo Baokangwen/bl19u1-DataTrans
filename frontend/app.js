@@ -281,11 +281,21 @@
         }
       } catch (_) {}
     };
-    ws.onclose = () => {
-      if (state.token) {
+    ws.onclose = async (evt) => {
+      if (!state.token) return;
+      // 若服务端返回未授权或重启导致 token 失效，先核验登录态，失效则直接退回登录页不再循环重连
+      if (evt.code === 4401) {
+        logoutLocal();
+        showToast("登录已过期，请重新登录");
+        return;
+      }
+      try {
+        await api("/api/auth/me");
         setTimeout(() => {
           if (state.token) connectWebSocket();
         }, 3000);
+      } catch (_) {
+        // api() 收到 401 时会自动调用 logoutLocal()
       }
     };
     state.ws = ws;
