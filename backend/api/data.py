@@ -177,7 +177,7 @@ def browse_directory(
         mtime = datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
 
         if child.is_dir():
-            sz, cnt = calc_dir_stats(child)
+            sz, cnt = _calc_dir_stats_bounded(child)
             cat = _classify_dir_name(child.name)
             entries.append(
                 FileNode(
@@ -210,6 +210,29 @@ def browse_directory(
         allowed_roots=allowed_roots,
         entries=entries,
     )
+
+
+def _calc_dir_stats_bounded(path: Path, max_seconds: float = 0.12, max_files: int = 3000) -> Tuple[int, int]:
+    """
+    NFS 友好的限时目录统计：
+    - 常规目录快速返回精确 (bytes, files)
+    - 海量 .cbf 大目录（如 /ramdisk 根或数万帧目录）超时即止，返回 (-1, -1)，防止浏览目录时拖慢 NFS。
+    """
+    deadline = time.monotonic() + max_seconds
+    total_bytes = 0
+    total_files = 0
+    for root, _, files in os.walk(path):
+        if time.monotonic() > deadline:
+            return -1, -1
+        for name in files:
+            total_files += 1
+            if total_files > max_files or (total_files % 128 == 0 and time.monotonic() > deadline):
+                return -1, -1
+            try:
+                total_bytes += (Path(root) / name).stat().st_size
+            except OSError:
+                continue
+    return total_bytes, total_files
 
 
 def _classify_dir_name(name: str) -> str:

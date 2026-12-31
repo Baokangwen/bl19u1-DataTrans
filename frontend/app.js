@@ -552,12 +552,16 @@
     $("current-browse-path").textContent = d.current_path;
     $("browse-up-btn").disabled = !d.parent_path;
 
-    // 多个根目录时才显示切换下拉框（例如管理员或多个课题）
+    // 多个根目录时才显示切换下拉框（清晰标注实验目录 vs 自动处理目录）
     const rootSel = $("allowed-root-select");
     if (d.allowed_roots.length > 1) {
       rootSel.classList.remove("hidden");
       rootSel.innerHTML = d.allowed_roots
-        .map((r) => `<option value="${escapeHtml(r)}" ${d.current_path.startsWith(r) ? "selected" : ""}>${escapeHtml(r)}</option>`)
+        .map((r) => {
+          const low = r.replaceAll("\\", "/").toLowerCase();
+          const tag = low.includes("/visitor/") ? "实验数据目录 · " : "处理/专属目录 · ";
+          return `<option value="${escapeHtml(r)}" ${d.current_path.startsWith(r) ? "selected" : ""}>${tag}${escapeHtml(r)}</option>`;
+        })
         .join("");
     } else {
       rootSel.classList.add("hidden");
@@ -581,18 +585,25 @@
           ? `<a class="folder-link" data-open-dir="${escapeHtml(e.path)}">${icon}<span>${escapeHtml(e.name)}</span></a>`
           : `<span class="file-name-plain">${icon}<span>${escapeHtml(e.name)}</span></span>`;
 
+        const countText = !e.is_dir
+          ? "文件"
+          : e.file_count < 0
+          ? "大目录（拷贝时统计）"
+          : `${e.file_count} 个文件`;
+        const sizeText = e.size_bytes < 0 ? "大目录" : fmtBytes(e.size_bytes);
+
         return `
           <tr>
             <td style="width:44px">
               <input type="checkbox" class="row-cb"
                      data-path="${escapeHtml(e.path)}"
                      data-name="${escapeHtml(e.name)}"
-                     data-size="${e.size_bytes}"
+                     data-size="${Math.max(0, e.size_bytes)}"
                      ${checked ? "checked" : ""} />
             </td>
             <td>${nameCell}</td>
-            <td class="muted-col">${e.is_dir ? `${e.file_count} 个文件` : "文件"}</td>
-            <td class="size-col">${fmtBytes(e.size_bytes)}</td>
+            <td class="muted-col">${countText}</td>
+            <td class="size-col">${sizeText}</td>
             <td class="muted-col">${escapeHtml(e.modified_at || "")}</td>
           </tr>
         `;

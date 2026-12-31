@@ -134,7 +134,21 @@ class ISPyBAdapter:
             pruned.append(p)
         # 确保含 /visitor/ 的标准目录排在最前，登录后默认直接打开它
         pruned.sort(key=lambda p: (0 if "visitor" in p.lower() else 1, len(p)))
+
+        # 若有多个专属根目录（如 /ramdisk/visitor/opidX 与 /ramdisk/opidX），隐藏完全为空的副目录减少干扰
+        if len(pruned) > 1:
+            non_empty = [p for p in pruned if self._dir_has_any_entry(Path(p))]
+            if non_empty:
+                pruned = non_empty
         return pruned
+
+    @staticmethod
+    def _dir_has_any_entry(path: Path) -> bool:
+        try:
+            next(path.iterdir())
+            return True
+        except (StopIteration, OSError):
+            return False
 
     # ------------------------------------------------------------------
     # Mock 实现：在本地沙盒生成仿 Pilatus 6M 数据结构（含 .cbf + autoProc）
