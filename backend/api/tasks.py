@@ -34,7 +34,7 @@ def system_status(
     return SystemStatusResponse(
         beamline_name=container.settings.beamline_name,
         app_mode=container.settings.app_mode,
-        ispyb_mode="mock" if container.settings.is_mock else container.settings.ispyb_mode,
+        ispyb_mode=container.settings.effective_ispyb_mode,
         data_root=str(container.settings.effective_data_root),
         bwlimit_mbps=throttle.bwlimit_mbps,
         throttle_profile=throttle.profile_name,

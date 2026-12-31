@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import posixpath
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -50,17 +51,17 @@ class ISPyBAdapter:
         self.settings = settings
         self._mock_sessions: List[BeamlineSession] = []
         self._mock_collections: Dict[int, List[DataCollectionItem]] = {}
-        if self.settings.is_mock or self.settings.ispyb_mode.lower() == "mock":
+        if self.settings.is_mock or self.settings.effective_ispyb_mode == "mock":
             self._ensure_mock_datasets()
 
     def map_storage_path(self, raw_path: str) -> str:
-        """应用路径重映射（如 /ramdisk -> /mnt/ramdisk 或本地 mock 沙盒目录）。"""
+        """规范化路径并应用路径重映射（清理 MXCuBE 多余 //，支持 /ramdisk -> 挂载点或 mock 沙盒）。"""
         if not raw_path:
             return raw_path
-        normalized = raw_path.replace("\\", "/")
+        normalized = posixpath.normpath(raw_path.replace("\\", "/"))
         if self.settings.is_mock:
             sandbox_ramdisk = str(self.settings.effective_data_root)
-            if normalized.startswith("/ramdisk"):
+            if normalized == "/ramdisk" or normalized.startswith("/ramdisk/"):
                 rel = normalized[len("/ramdisk") :].lstrip("/")
                 return str((Path(sandbox_ramdisk) / rel).resolve())
             return str(Path(raw_path).resolve())
@@ -68,10 +69,10 @@ class ISPyBAdapter:
         for src_prefix, dst_prefix in self.settings.parsed_path_rewrite_map.items():
             if normalized == src_prefix or normalized.startswith(src_prefix + "/"):
                 return dst_prefix + normalized[len(src_prefix) :]
-        return raw_path
+        return normalized
 
     def get_sessions_for_user(self, user: UserInfo) -> List[BeamlineSession]:
-        mode = "mock" if self.settings.is_mock else self.settings.ispyb_mode.lower()
+        mode = self.settings.effective_ispyb_mode
         if mode == "mock":
             return self._get_mock_sessions(user)
         if mode == "mysql":
@@ -81,7 +82,7 @@ class ISPyBAdapter:
         return []
 
     def get_collections_for_session(self, user: UserInfo, session_id: int) -> List[DataCollectionItem]:
-        mode = "mock" if self.settings.is_mock else self.settings.ispyb_mode.lower()
+        mode = self.settings.effective_ispyb_mode
         if mode == "mock":
             return self._get_mock_collections(user, session_id)
         if mode == "mysql":
@@ -370,22 +371,24 @@ class ISPyBAdapter:
                                COUNT(dc.dataCollectionId) AS dcCount
                         FROM BLSession s
                         JOIN Proposal p ON s.proposalId = p.proposalId
+                        LEFT JOIN Person prop_per ON p.personId = prop_per.personId
                         LEFT JOIN Session_has_Person shp ON shp.sessionId = s.sessionId
-                        LEFT JOIN Person per ON per.personId = shp.personId
+                        LEFT JOIN Person sess_per ON sess_per.personId = shp.personId
                         LEFT JOIN DataCollectionGroup dcg ON dcg.sessionId = s.sessionId
                         LEFT JOIN DataCollection dc ON dc.dataCollectionGroupId = dcg.dataCollectionGroupId
                         WHERE CONCAT(p.proposalCode, p.proposalNumber) IN ({placeholders})
-                           OR per.login = %s
+                           OR prop_per.login = %s
+                           OR sess_per.login = %s
                         GROUP BY s.sessionId
                         ORDER BY s.startDate DESC
                         LIMIT 30
                         """,
-                        (*proposals, user.username),
+                        (*proposals, user.username, user.username),
                     )
                 rows = cur.fetchall()
                 for row in rows:
                     sid = int(row["sessionId"])
-                    # 聚合该 Session 下涉及的目录根
+                    # 聚合该 Session 下涉及的目录根（将 .../RAW_DATA/... 自动抬升一级以同时覆盖同级 PROCESSED_DATA）
                     cur.execute(
                         """
                         SELECT DISTINCT dc.imageDirectory
@@ -395,7 +398,12 @@ class ISPyBAdapter:
                         """,
                         (sid,),
                     )
-                    dirs = [self.map_storage_path(r["imageDirectory"]) for r in cur.fetchall() if r.get("imageDirectory")]
+                    raw_dirs = [
+                        self._lift_above_raw_data(r["imageDirectory"])
+                        for r in cur.fetchall()
+                        if r.get("imageDirectory")
+                    ]
+                    dirs = [self.map_storage_path(d) for d in raw_dirs]
                     root_dirs = self._common_parent_roots(dirs)
                     sessions.append(
                         BeamlineSession(
@@ -581,14 +589,29 @@ class ISPyBAdapter:
         return str(val or "")
 
     @staticmethod
+    def _lift_above_raw_data(raw_path: str) -> str:
+        """
+        将 /ramdisk/visitor/opid501620/bl19u1/20270101/RAW_DATA/Sample-1 规范化并抬升至
+        /ramdisk/visitor/opid501620/bl19u1/20270101，确保同级 PROCESSED_DATA 一并可见。
+        """
+        norm = posixpath.normpath(raw_path.replace("\\", "/"))
+        marker = "/RAW_DATA"
+        idx = norm.find(marker)
+        if idx > 0:
+            return norm[:idx]
+        return norm
+
+    @staticmethod
     def _common_parent_roots(dirs: List[str]) -> List[str]:
         existing = [str(Path(d).resolve()) for d in dirs if d and Path(d).exists()]
         if not existing:
-            return []
+            # 即使远程路径在本机尚未挂载，也保留规范化后的目录供查看/诊断
+            return sorted(set(d for d in dirs if d))[:5]
         try:
             common = os.path.commonpath(existing)
-            # 防止公共路径直接退化到 / 或 /ramdisk 根
-            if common not in ("/", "/ramdisk", "\\"):
+            # 防止公共路径直接退化到 / 或 /ramdisk 或 /ramdisk/visitor 根
+            low_common = common.replace("\\", "/").rstrip("/").lower()
+            if not low_common.endswith(("/ramdisk", "/ramdisk/visitor")) and low_common not in ("", "/"):
                 return [common]
         except ValueError:
             pass

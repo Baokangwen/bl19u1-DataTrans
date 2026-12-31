@@ -36,8 +36,8 @@ class Settings(BaseSettings):
     lldap_bind_password: str = ""
     lldap_admin_groups: str = "lldap_admin,manager,localcontact,beamline_admins"
 
-    # ISPyB 配置
-    ispyb_mode: str = "mock"  # mock | mysql | api
+    # ISPyB 配置: auto (mock模式下模拟，production下按需配置) | mock | mysql | api
+    ispyb_mode: str = "auto"
     ispyb_db_host: str = "127.0.0.1"
     ispyb_db_port: int = 3306
     ispyb_db_name: str = "pydb"
@@ -100,6 +100,13 @@ class Settings(BaseSettings):
     @property
     def resolved_mock_sandbox(self) -> Path:
         return Path(self.mock_sandbox_dir).resolve()
+
+    @property
+    def effective_ispyb_mode(self) -> str:
+        mode = self.ispyb_mode.lower()
+        if mode in ("mock", "mysql", "api"):
+            return mode
+        return "mock" if self.is_mock else "mysql"
 
     @property
     def effective_data_root(self) -> Path:
